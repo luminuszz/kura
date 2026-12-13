@@ -69,7 +69,7 @@ local function render()
     iconPath = animFrame == 1 and "icons/fox-running-1.svg" or "icons/fox-running-2.svg"
     labelText = tostring(active)
     labelColor = "primary"
-    stateLabel = "Running (syncing)"
+    stateLabel = "Howling (syncing)"
   else
     iconPath = "icons/fox-sleeping.svg"
     labelText = ""
