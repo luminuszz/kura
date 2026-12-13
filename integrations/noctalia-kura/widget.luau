@@ -78,7 +78,7 @@ local function render()
   end
 
   local children = {
-    ui.image({ path = iconPath, width = 26, height = 26 }),
+    ui.image({ path = iconPath, width = 28, height = 28 }),
   }
   if labelText ~= "" then
     table.insert(children, ui.label({ text = labelText, color = labelColor, fontWeight = "bold", fontSize = 12 }))

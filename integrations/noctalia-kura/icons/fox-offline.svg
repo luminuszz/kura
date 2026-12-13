@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
-  <!-- Sleek Okami-style Kitsune: Offline / Error -->
-  <path d="M14 23 L15 10 L21 16.5 L27 16.5 L33 10 L34 23 L38.5 27 L30 35 L25.5 39 L22.5 39 L18 35 L9.5 27 Z" fill="#cbd5e1" opacity="0.65"/>
-  <circle cx="24" cy="20.5" r="4.2" fill="none" stroke="#e63946" stroke-width="2"/>
-  <path d="M16.5 25.5 L20 27.5 M31.5 25.5 L28 27.5" stroke="#0b0e14" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="22.3,33.5 25.7,33.5 24,36.2" fill="#0b0e14"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Offline / Error Inari Kitsune (dimmed ivory-slate) -->
+  <path d="M16 32 L18 14 L25 23 L39 23 L46 14 L48 32 L53 38 L41 49 L35 53 L29 53 L23 49 L11 38 Z" fill="#cbd5e1" opacity="0.7" stroke="#1e2229" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="32" cy="27" r="6" fill="none" stroke="#d64531" stroke-width="2"/>
+  <path d="M21 34 L26 37 M43 34 L38 37" stroke="#1e2229" stroke-width="1.8" stroke-linecap="round"/>
+  <polygon points="30,45 34,45 32,48.5" fill="#1e2229"/>
 </svg>

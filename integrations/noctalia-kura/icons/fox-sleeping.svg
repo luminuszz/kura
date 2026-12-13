@@ -1,24 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
-  <!-- Sleek White Okami-style Kitsune: Sleeping (Idle) -->
-  <!-- Graceful curled white body -->
-  <path d="M7 33 C7 21, 18 18, 29 20 C36 21.2, 40 27, 37.5 33 C34 38, 12 38.5, 7 33 Z" fill="#f8fafc"/>
-  <!-- Dark inner curl separation for sleek tail wrap -->
-  <path d="M14 33 C20 34.5, 29 34, 34 30.5" fill="none" stroke="#0b0e14" stroke-width="2.2" stroke-linecap="round"/>
-  <!-- Crimson tail tip accent -->
-  <path d="M31.5 31.8 C34 31, 36.2 29.8, 37.5 28.5 C36.2 31, 34 32.5, 31.5 31.8 Z" fill="#e63946"/>
-  <!-- Sleek resting Kitsune head & ears -->
-  <path d="M12 24 L13 13 L19 19 L25.5 13 L26.5 23 L22 29.5 L15.5 29 Z" fill="#f8fafc"/>
-  <!-- Dark ear cuts -->
-  <polygon points="14.2,16 14.8,19.5 16.8,19.5" fill="#0b0e14"/>
-  <polygon points="24.2,16 23.6,19.5 21.6,19.5" fill="#0b0e14"/>
-  <!-- Crimson forehead mark -->
-  <circle cx="19.5" cy="21" r="2.3" fill="none" stroke="#e63946" stroke-width="1.7"/>
-  <!-- Calm closed eye lines -->
-  <path d="M15 24.8 L18.2 25.6" stroke="#0b0e14" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M21 25.6 L24.2 24.8" stroke="#0b0e14" stroke-width="1.8" stroke-linecap="round"/>
-  <!-- Nose -->
-  <circle cx="19.6" cy="28.5" r="1.2" fill="#0b0e14"/>
-  <!-- Minimalist Zzz -->
-  <path d="M32 12 H36 L32 16 H36" fill="none" stroke="#e63946" stroke-width="1.7" stroke-linecap="square"/>
-  <path d="M38 8 H41 L38 11 H41" fill="none" stroke="#f8fafc" stroke-width="1.4" stroke-linecap="square" opacity="0.7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="furs" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffdf7"/>
+      <stop offset="100%" stop-color="#ebe3ce"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Soft golden halo behind sleeping head -->
+  <circle cx="24" cy="27" r="10.5" fill="none" stroke="#e9b949" stroke-width="1.2" opacity="0.65"/>
+
+  <!-- Plumed Kitsune tails curled gracefully -->
+  <path d="M38 47 C49 46, 56 37, 52 28 C46 31, 41 37, 36 43 Z" fill="url(#furs)" stroke="#1e2229" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M34 49 C47 50, 56 44, 55 36 C48 37, 42 41, 35 46 Z" fill="url(#furs)" stroke="#1e2229" stroke-width="1.4" stroke-linejoin="round"/>
+
+  <!-- Curled ivory Kitsune body -->
+  <path d="M10 44 C10 30, 23 26, 36 29 C45 31, 49 40, 44 47 C39 52, 15 52, 10 44 Z" fill="url(#furs)" stroke="#1e2229" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- Tail wrap line -->
+  <path d="M18 45 C26 48, 37 47, 43 42" fill="none" stroke="#c8bfa8" stroke-width="1.2" stroke-linecap="round"/>
+
+  <!-- Vermilion Inari bib & gold bell tucked under chin -->
+  <path d="M18 36 C21 42, 28 42, 31 37 L27 33 Z" fill="#d64531" stroke="#1e2229" stroke-width="1.3" stroke-linejoin="round"/>
+  <circle cx="25" cy="40.5" r="2.2" fill="#e9b949" stroke="#1e2229" stroke-width="1.1"/>
+
+  <!-- Resting Kitsune head & tall ears -->
+  <path d="M14 33 L16 17 L23 25 L31 17 L32 32 L26 39 L18 39 Z" fill="url(#furs)" stroke="#1e2229" stroke-width="1.5" stroke-linejoin="round"/>
+  <polygon points="17.5,21 18.2,25.5 20.8,25" fill="#e29578"/>
+  <polygon points="29.5,21 28.8,25.5 26.2,25" fill="#e29578"/>
+
+  <!-- Calm closed sleeping eyes -->
+  <path d="M17.5 31.5 Q20 33.2 22.2 31.5" fill="none" stroke="#1e2229" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M25.5 31.5 Q27.8 33.2 30 31.5" fill="none" stroke="#1e2229" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="23.8" cy="36.8" r="1.4" fill="#1e2229"/>
+
+  <!-- Delicate gold/vermilion Zzz -->
+  <path d="M44 16 H49 L44 21 H49" fill="none" stroke="#e9b949" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M51 10 H55 L51 14 H55" fill="none" stroke="#fffdf7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
 </svg>
