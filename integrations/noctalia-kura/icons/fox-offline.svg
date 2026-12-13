@@ -1,8 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="7 9 34 33" width="96" height="96">
-  <!-- Transparent Line-Art Kitsune: Offline / Error -->
-  <g fill="none" stroke="#94a3b8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.8">
-    <path d="M13 24 L14.5 11 L20 17 L28 17 L33.5 11 L35 24 L39 28 L29 37 L24 40 L19 37 L9 28 Z"/>
-    <path d="M18 25 L21 27 M30 25 L27 27" stroke-width="1.8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 42" width="128" height="96">
+  <!-- Pure White Line-Art Offline Fox -->
+  <g fill="none" stroke="#94a3b8" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" opacity="0.8">
+    <path d="M17 20 L18.5 6 L24.5 12.5 L31.5 12.5 L37.5 6 L39 20 L43 24 L33 34 L28 37 L23 34 L13 24 Z"/>
+    <path d="M22 21 L25 23 M34 21 L31 23" stroke-width="1.7"/>
   </g>
-  <circle cx="24" cy="20" r="2.5" fill="none" stroke="#e63946" stroke-width="1.8"/>
 </svg>
