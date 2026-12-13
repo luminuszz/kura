@@ -1,0 +1,12 @@
+{
+  "settings": {
+    "api_url": {
+      "label": "Kura API URL",
+      "description": "Local HTTP endpoint of the kura daemon"
+    },
+    "poll_interval": {
+      "label": "Poll Interval (ms)",
+      "description": "How often to refresh Kura sync status"
+    }
+  }
+}
