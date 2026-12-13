@@ -6,10 +6,10 @@ if foxFont then
   barWidget.setFont(foxFont, "pictographic")
 end
 
-local GLYPH_SLEEPING = "a"
-local GLYPH_HOWL_1   = "b"
-local GLYPH_HOWL_2   = "c"
-local GLYPH_OFFLINE  = "d"
+local GLYPH_SLEEPING = "ae"
+local GLYPH_HOWL_1   = "be"
+local GLYPH_HOWL_2   = "ce"
+local GLYPH_OFFLINE  = "de"
 
 local status = noctalia.state.get("kura.status") or {
   online = false,
