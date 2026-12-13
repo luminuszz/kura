@@ -108,6 +108,56 @@ targets:
 	}
 }
 
+func TestExpandPath(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("UserHomeDir: %v", err)
+	}
+
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"~", home},
+		{"~/docs/notes", filepath.Join(home, "docs", "notes")},
+		{"/var/tmp/data", "/var/tmp/data"},
+		{"./relative", "./relative"},
+		{"", ""},
+	}
+	for _, tc := range tests {
+		if got := ExpandPath(tc.in); got != tc.want {
+			t.Errorf("ExpandPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestLoadRelativeLocalPath(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+
+	path := writeTempConfig(t, `
+targets:
+  - name: rel
+    local_path: ./mydir
+    bucket: my-bucket
+`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	want := filepath.Join(wd, "mydir")
+	if cfg.Targets[0].LocalPath != want {
+		t.Errorf("LocalPath = %q, want %q", cfg.Targets[0].LocalPath, want)
+	}
+	if !filepath.IsAbs(cfg.Targets[0].LocalPath) {
+		t.Errorf("LocalPath %q is not absolute", cfg.Targets[0].LocalPath)
+	}
+}
+
 func TestUnixSocketExplicitEmptyVsOmittedVsCustom(t *testing.T) {
 	tests := []struct {
 		name     string

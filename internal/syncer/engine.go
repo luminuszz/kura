@@ -57,7 +57,6 @@ type TargetStatus struct {
 
 // Engine coordinates directory scans, real-time file events, retries, and pause/resume state.
 type Engine struct {
-	cfg         *config.Config
 	state       state.Store
 	bus         *events.Bus
 	targets     map[string]*TargetRuntime
@@ -68,6 +67,9 @@ type Engine struct {
 	targetPaused map[string]bool
 	statuses     map[string]TargetStatus
 	active       map[string]ActiveTransfer
+
+	fileMu   sync.Mutex
+	inFlight map[string]chan struct{}
 }
 
 // New constructs an Engine for the given configuration, state store, event bus, and target runtimes.
@@ -104,7 +106,6 @@ func New(cfg *config.Config, st state.Store, bus *events.Bus, targets map[string
 	}
 
 	return &Engine{
-		cfg:          cfg,
 		state:        st,
 		bus:          bus,
 		targets:      targets,
@@ -112,6 +113,7 @@ func New(cfg *config.Config, st state.Store, bus *events.Bus, targets map[string
 		targetPaused: make(map[string]bool),
 		statuses:     statuses,
 		active:       make(map[string]ActiveTransfer),
+		inFlight:     make(map[string]chan struct{}),
 	}
 }
 
@@ -219,31 +221,13 @@ func (e *Engine) SyncTarget(ctx context.Context, name string, dryRun bool) error
 
 	var toUpload []localFile
 	for _, f := range localFiles {
-		rec, err := e.state.GetFile(ctx, name, f.relPath)
+		unchanged, err := e.isUnchanged(ctx, name, rt, &f, dryRun)
 		if err != nil {
 			e.setTargetState(name, "error", err.Error())
 			return err
 		}
-		if rec != nil && rec.Size == f.size {
-			if rec.MtimeNS == f.mtimeNS {
-				continue
-			}
-			sha, _, err := crypto.HashFileSHA256(f.absPath)
-			if err != nil {
-				e.setTargetState(name, "error", err.Error())
-				return err
-			}
-			if sha == rec.SHA256 {
-				if !dryRun {
-					rec.MtimeNS = f.mtimeNS
-					if err := e.state.UpsertFile(ctx, *rec); err != nil {
-						e.setTargetState(name, "error", err.Error())
-						return err
-					}
-				}
-				continue
-			}
-			f.sha256 = sha
+		if unchanged {
+			continue
 		}
 		toUpload = append(toUpload, f)
 	}
@@ -313,17 +297,7 @@ func (e *Engine) HandleFileEvent(ctx context.Context, target, absPath string, is
 	}
 
 	if isRemove {
-		if rt.Matcher != nil && !rt.Matcher.Match(relSlash, false) {
-			return nil
-		}
-		if rt.Config.EffectiveDeleteRemote() {
-			remoteKey := buildRemoteKey(rt.Config.Prefix, relSlash)
-			return e.deleteRemoteFile(ctx, target, rt, relSlash, remoteKey, 0)
-		}
-		if err := e.state.DeleteFile(ctx, target, relSlash); err != nil {
-			return err
-		}
-		return e.state.DeleteRetry(ctx, target, relSlash)
+		return e.handleRemoveEvent(ctx, target, rt, relSlash)
 	}
 
 	info, err := os.Lstat(absPath)
@@ -350,23 +324,12 @@ func (e *Engine) HandleFileEvent(ctx context.Context, target, absPath string, is
 		mtimeNS: info.ModTime().UnixNano(),
 	}
 
-	rec, err := e.state.GetFile(ctx, target, relSlash)
+	unchanged, err := e.isUnchanged(ctx, target, rt, &f, false)
 	if err != nil {
 		return err
 	}
-	if rec != nil && rec.Size == f.size {
-		if rec.MtimeNS == f.mtimeNS {
-			return nil
-		}
-		sha, _, err := crypto.HashFileSHA256(absPath)
-		if err != nil {
-			return err
-		}
-		if sha == rec.SHA256 {
-			rec.MtimeNS = f.mtimeNS
-			return e.state.UpsertFile(ctx, *rec)
-		}
-		f.sha256 = sha
+	if unchanged {
+		return nil
 	}
 
 	return e.uploadFile(ctx, target, rt, f, 0)
@@ -525,6 +488,12 @@ func (e *Engine) ActiveTransfers() []ActiveTransfer {
 }
 
 func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntime, f localFile, priorAttempts int) error {
+	unlock, err := e.lockFile(ctx, target, f.relPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	sha := f.sha256
 	if sha == "" {
 		var err error
@@ -623,9 +592,7 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 			PlaintextSHA256: sha,
 			OnProgress:      onProgress,
 		})
-		if putErr != nil {
-			_ = pr.CloseWithError(putErr)
-		}
+		_ = pr.CloseWithError(putErr)
 		if encErr := <-encErrCh; putErr == nil && encErr != nil {
 			putErr = encErr
 		}
@@ -667,7 +634,7 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 		Target:  target,
 		RelPath: f.relPath,
 		Op:      "upload",
-		Status:  "ok",
+		Status:  "completed",
 		Size:    f.size,
 	})
 	e.publish(events.Event{
@@ -686,7 +653,7 @@ func (e *Engine) recordUploadFailure(ctx context.Context, target, relPath string
 		Target:  target,
 		RelPath: relPath,
 		Op:      "upload",
-		Status:  "error",
+		Status:  "failed",
 		Size:    size,
 		Error:   err.Error(),
 	})
@@ -701,13 +668,19 @@ func (e *Engine) recordUploadFailure(ctx context.Context, target, relPath string
 }
 
 func (e *Engine) deleteRemoteFile(ctx context.Context, target string, rt *TargetRuntime, relPath, remoteKey string, priorAttempts int) error {
+	unlock, err := e.lockFile(ctx, target, relPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	if err := rt.Store.DeleteObject(ctx, remoteKey); err != nil {
 		_ = e.state.EnqueueRetry(ctx, target, relPath, "delete", err.Error(), retryBackoff(priorAttempts))
 		_ = e.state.RecordActivity(ctx, state.ActivityRecord{
 			Target:  target,
 			RelPath: relPath,
 			Op:      "delete",
-			Status:  "error",
+			Status:  "failed",
 			Error:   err.Error(),
 		})
 		return err
@@ -720,9 +693,121 @@ func (e *Engine) deleteRemoteFile(ctx context.Context, target string, rt *Target
 		Target:  target,
 		RelPath: relPath,
 		Op:      "delete",
-		Status:  "ok",
+		Status:  "completed",
 	})
 	return nil
+}
+
+func (e *Engine) lockFile(ctx context.Context, target, relPath string) (func(), error) {
+	key := target + "\x00" + relPath
+	for {
+		e.fileMu.Lock()
+		ch, busy := e.inFlight[key]
+		if !busy {
+			ch = make(chan struct{})
+			e.inFlight[key] = ch
+			e.fileMu.Unlock()
+			return func() {
+				e.fileMu.Lock()
+				delete(e.inFlight, key)
+				close(ch)
+				e.fileMu.Unlock()
+			}, nil
+		}
+		e.fileMu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (e *Engine) isUnchanged(ctx context.Context, target string, rt *TargetRuntime, f *localFile, dryRun bool) (bool, error) {
+	rec, err := e.state.GetFile(ctx, target, f.relPath)
+	if err != nil {
+		return false, err
+	}
+	wantEncrypted := rt.Identity != nil
+	if rec == nil || rec.Size != f.size || rec.Encrypted != wantEncrypted {
+		return false, nil
+	}
+	if rec.MtimeNS == f.mtimeNS {
+		return true, nil
+	}
+	sha, _, err := crypto.HashFileSHA256(f.absPath)
+	if err != nil {
+		return false, err
+	}
+	if sha == rec.SHA256 {
+		if !dryRun {
+			rec.MtimeNS = f.mtimeNS
+			if err := e.state.UpsertFile(ctx, *rec); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	f.sha256 = sha
+	return false, nil
+}
+
+func (e *Engine) handleRemoveEvent(ctx context.Context, target string, rt *TargetRuntime, relSlash string) error {
+	recs, err := e.state.ListFilesByTarget(ctx, target)
+	if err != nil {
+		return err
+	}
+
+	prefix := relSlash + "/"
+	var matched []state.FileRecord
+	for _, rec := range recs {
+		if rec.RelPath == relSlash || strings.HasPrefix(rec.RelPath, prefix) {
+			matched = append(matched, rec)
+		}
+	}
+
+	if len(matched) > 0 {
+		var errs []error
+		for _, rec := range matched {
+			if rt.Config.EffectiveDeleteRemote() {
+				remoteKey := rec.RemoteKey
+				if remoteKey == "" {
+					remoteKey = buildRemoteKey(rt.Config.Prefix, rec.RelPath)
+				}
+				if err := e.deleteRemoteFile(ctx, target, rt, rec.RelPath, remoteKey, 0); err != nil {
+					errs = append(errs, err)
+				}
+			} else {
+				if err := e.deleteLocalState(ctx, target, rec.RelPath); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		return errors.Join(errs...)
+	}
+
+	if rt.Matcher != nil && !rt.Matcher.Match(relSlash, false) {
+		return nil
+	}
+	if rt.Config.EffectiveDeleteRemote() {
+		remoteKey := buildRemoteKey(rt.Config.Prefix, relSlash)
+		return e.deleteRemoteFile(ctx, target, rt, relSlash, remoteKey, 0)
+	}
+	return e.deleteLocalState(ctx, target, relSlash)
+}
+
+func (e *Engine) deleteLocalState(ctx context.Context, target, relPath string) error {
+	unlock, err := e.lockFile(ctx, target, relPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := e.state.DeleteFile(ctx, target, relPath); err != nil {
+		return err
+	}
+	return e.state.DeleteRetry(ctx, target, relPath)
 }
 
 func (e *Engine) setTargetState(name, st, lastErr string) {

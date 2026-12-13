@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
@@ -60,11 +61,33 @@ type streamConnectedMsg struct {
 
 type reconnectMsg struct{}
 
+type streamHandle struct {
+	mu     sync.Mutex
+	cancel context.CancelFunc
+}
+
+func (s *streamHandle) set(cancel context.CancelFunc) {
+	s.mu.Lock()
+	s.cancel = cancel
+	s.mu.Unlock()
+}
+
+func (s *streamHandle) cancelActive() {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.cancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // Model is the Bubble Tea state model for the Kura dashboard.
 type Model struct {
 	client *api.Client
 	ctx    context.Context
 	cancel context.CancelFunc
+	stream *streamHandle
 
 	width  int
 	height int
@@ -88,7 +111,9 @@ type Model struct {
 
 // Run starts the interactive Bubble Tea dashboard.
 func Run(client *api.Client) error {
-	_, err := tea.NewProgram(NewModel(client), tea.WithAltScreen()).Run()
+	m := NewModel(client)
+	defer m.Close()
+	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
 
@@ -103,9 +128,41 @@ func NewModel(client *api.Client) Model {
 		client:   client,
 		ctx:      ctx,
 		cancel:   cancel,
+		stream:   &streamHandle{},
 		progress: prog,
 		status:   api.StatusResponse{State: "disconnected"},
 	}
+}
+
+// Close cancels any active SSE stream and the model's root context.
+func (m Model) Close() {
+	m.cancelStream()
+	if m.cancel != nil {
+		m.cancel()
+	}
+}
+
+func (m Model) cancelStream() {
+	if m.stream != nil {
+		m.stream.cancelActive()
+	}
+}
+
+func (m Model) startStreamCmd() tea.Cmd {
+	if m.client == nil {
+		return nil
+	}
+	m.cancelStream()
+	parent := m.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	if m.stream == nil {
+		return subscribeEventsCmd(parent, m.client)
+	}
+	streamCtx, streamCancel := context.WithCancel(parent)
+	m.stream.set(streamCancel)
+	return subscribeEventsCmd(streamCtx, m.client)
 }
 
 // ActiveTab returns the currently selected tab.
@@ -117,7 +174,7 @@ func (m Model) ActiveTab() Tab {
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(
 		fetchSnapshotCmd(m.client),
-		subscribeEventsCmd(m.ctx, m.client),
+		m.startStreamCmd(),
 	)
 }
 
@@ -132,9 +189,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyCtrlC:
-			if m.cancel != nil {
-				m.cancel()
-			}
+			m.Close()
 			return m, tea.Quit
 		case tea.KeyTab:
 			m.activeTab = (m.activeTab + 1) % tabCount
@@ -146,9 +201,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch msg.String() {
 		case "q":
-			if m.cancel != nil {
-				m.cancel()
-			}
+			m.Close()
 			return m, tea.Quit
 		case "1":
 			m.activeTab = TabUploads
@@ -215,6 +268,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case StreamErrMsg:
 		m.connected = false
 		m.eventCh = nil
+		m.cancelStream()
 		if msg.Err != nil {
 			m.connErr = msg.Err.Error()
 		}
@@ -225,7 +279,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reconnecting = false
 		return m, tea.Batch(
 			fetchSnapshotCmd(m.client),
-			subscribeEventsCmd(m.ctx, m.client),
+			m.startStreamCmd(),
 		)
 
 	case ActionResultMsg:
@@ -312,8 +366,6 @@ func (m *Model) applyEvent(ev events.Event) {
 			CreatedAt: ts,
 		})
 		m.status.ActiveUploads = len(m.active)
-		m.status.TotalFiles++
-		m.status.TotalBytes += ev.TotalBytes
 
 	case events.EventTransferFailed:
 		m.removeActive(ev.Target, ev.RelPath)

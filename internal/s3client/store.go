@@ -3,6 +3,7 @@ package s3client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -88,6 +89,7 @@ func (p *ProgressReader) Read(buf []byte) (int, error) {
 // S3Store implements ObjectStore backed by aws-sdk-go-v2 S3 client.
 type S3Store struct {
 	client              *s3.Client
+	target              config.TargetConfig
 	bucket              string
 	chunkSizeMB         int
 	defaultStorageClass string
@@ -124,6 +126,7 @@ func NewS3Store(ctx context.Context, target config.TargetConfig) (*S3Store, erro
 
 	return &S3Store{
 		client:              client,
+		target:              target,
 		bucket:              target.Bucket,
 		chunkSizeMB:         chunkMB,
 		defaultStorageClass: target.StorageClass,
@@ -140,12 +143,16 @@ func (s *S3Store) HeadBucket(ctx context.Context) error {
 
 // PutObject uploads an object using single-PUT for small known-size files or multipart upload otherwise.
 func (s *S3Store) PutObject(ctx context.Context, in PutInput) error {
-	body := NewProgressReader(in.Body, in.OnProgress)
-
 	sc := in.StorageClass
 	if sc == "" {
 		sc = s.defaultStorageClass
 	}
+	mappedSC := mapStorageClass(sc)
+	if s.target.IsR2() && mappedSC != "" && mappedSC != types.StorageClassStandard && mappedSC != types.StorageClassStandardIa {
+		return fmt.Errorf("R2 only supports STANDARD or STANDARD_IA storage class, got %q", sc)
+	}
+
+	body := NewProgressReader(in.Body, in.OnProgress)
 
 	putIn := &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
@@ -156,8 +163,8 @@ func (s *S3Store) PutObject(ctx context.Context, in PutInput) error {
 			metaPlaintextSHA256: in.PlaintextSHA256,
 		},
 	}
-	if sc != "" {
-		putIn.StorageClass = mapStorageClass(sc)
+	if mappedSC != "" {
+		putIn.StorageClass = mappedSC
 	}
 
 	partSize := int64(s.chunkSizeMB) * bytesPerMegabyte
@@ -271,26 +278,8 @@ func isNotFoundError(err error) bool {
 }
 
 func mapStorageClass(sc string) types.StorageClass {
-	switch sc {
-	case "STANDARD":
-		return types.StorageClassStandard
-	case "STANDARD_IA":
-		return types.StorageClassStandardIa
-	case "REDUCED_REDUNDANCY":
-		return types.StorageClassReducedRedundancy
-	case "ONEZONE_IA":
-		return types.StorageClassOnezoneIa
-	case "INTELLIGENT_TIERING":
-		return types.StorageClassIntelligentTiering
-	case "GLACIER":
-		return types.StorageClassGlacier
-	case "DEEP_ARCHIVE":
-		return types.StorageClassDeepArchive
-	case "GLACIER_IR":
-		return types.StorageClassGlacierIr
-	case "EXPRESS_ONEZONE":
-		return types.StorageClassExpressOnezone
-	default:
-		return types.StorageClass(sc)
+	if sc == "" {
+		return ""
 	}
+	return types.StorageClass(strings.ToUpper(sc))
 }

@@ -2,9 +2,11 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -95,7 +97,7 @@ func TestRecursiveWatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("notes", root); err != nil {
+	if err := m.AddRoot("notes", root, 0); err != nil {
 		t.Fatalf("AddRoot: %v", err)
 	}
 	startTestManager(t, m)
@@ -124,7 +126,7 @@ func TestDebounceCoalescing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("docs", root); err != nil {
+	if err := m.AddRoot("docs", root, 0); err != nil {
 		t.Fatalf("AddRoot: %v", err)
 	}
 	startTestManager(t, m)
@@ -164,7 +166,7 @@ func TestNewSubdirectoryCreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("proj", root); err != nil {
+	if err := m.AddRoot("proj", root, 0); err != nil {
 		t.Fatalf("AddRoot: %v", err)
 	}
 	startTestManager(t, m)
@@ -222,7 +224,7 @@ func TestFileRemovalAndRename(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("files", root); err != nil {
+	if err := m.AddRoot("files", root, 0); err != nil {
 		t.Fatalf("AddRoot: %v", err)
 	}
 	startTestManager(t, m)
@@ -260,7 +262,7 @@ func TestSymlinksIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("sym", root); err != nil {
+	if err := m.AddRoot("sym", root, 0); err != nil {
 		t.Fatalf("AddRoot: %v", err)
 	}
 	startTestManager(t, m)
@@ -298,13 +300,13 @@ func TestRemoveTargetAndSharedDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("t1", shared); err != nil {
+	if err := m.AddRoot("t1", shared, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AddRoot("t1", only1); err != nil {
+	if err := m.AddRoot("t1", only1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AddRoot("t2", shared); err != nil {
+	if err := m.AddRoot("t2", shared, 0); err != nil {
 		t.Fatal(err)
 	}
 	startTestManager(t, m)
@@ -344,7 +346,7 @@ func TestCleanShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := m.AddRoot("shutdown", root); err != nil {
+	if err := m.AddRoot("shutdown", root, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -374,5 +376,215 @@ func TestCleanShutdown(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if evs := rec.snapshot(); len(evs) != 0 {
 		t.Fatalf("expected pending timers to be cancelled on shutdown, got %+v", evs)
+	}
+}
+
+func TestPerTargetDebounce(t *testing.T) {
+	fastRoot := t.TempDir()
+	defaultRoot := t.TempDir()
+
+	rec := newEventRecorder()
+	m, err := New(180*time.Millisecond, rec.record)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := m.AddRoot("fast", fastRoot, 20*time.Millisecond); err != nil {
+		t.Fatalf("AddRoot fast: %v", err)
+	}
+	// Passing <= 0 should fall back to Manager's defaultDebounce (180ms).
+	if err := m.AddRoot("default", defaultRoot, 0); err != nil {
+		t.Fatalf("AddRoot default: %v", err)
+	}
+	startTestManager(t, m)
+
+	fastFile := filepath.Join(fastRoot, "fast.txt")
+	defaultFile := filepath.Join(defaultRoot, "default.txt")
+	if err := os.WriteFile(defaultFile, []byte("slow"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fastFile, []byte("fast"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fast target should emit well before default target's 180ms debounce expires.
+	rec.waitFor(t, 120*time.Millisecond, func(ev Event) bool {
+		return ev.Target == "fast" && ev.AbsPath == fastFile && ev.Op == OpUpsert
+	})
+	for _, ev := range rec.snapshot() {
+		if ev.Target == "default" {
+			t.Fatalf("expected default target not to fire before its debounce, got %+v", ev)
+		}
+	}
+
+	rec.waitFor(t, 2*time.Second, func(ev Event) bool {
+		return ev.Target == "default" && ev.AbsPath == defaultFile && ev.Op == OpUpsert
+	})
+}
+
+func TestCloseWithoutStart(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(20*time.Millisecond, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := m.AddRoot("t", root, 0); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+
+	if err := m.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
+func TestCloseWaitsForInFlightCallback(t *testing.T) {
+	root := t.TempDir()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var finished atomic.Bool
+
+	m, err := New(10*time.Millisecond, func(Event) {
+		close(started)
+		<-release
+		finished.Store(true)
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := m.AddRoot("t", root, 0); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- m.Start(ctx)
+	}()
+
+	if err := os.WriteFile(filepath.Join(root, "trigger.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for callback to start")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- m.Close()
+	}()
+
+	// Close must not return while onEvent is still running.
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Close returned before in-flight callback finished: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(release)
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return after callback finished")
+	}
+	if !finished.Load() {
+		t.Fatal("expected callback to have finished before Close returned")
+	}
+
+	select {
+	case err := <-startDone:
+		if err != nil {
+			t.Fatalf("Start returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not exit after Close")
+	}
+}
+
+func TestNestedDirRemovalCleanup(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	parent := filepath.Join(root, "parent")
+	child := filepath.Join(parent, "child")
+	grandchild := filepath.Join(child, "grandchild")
+	sibling := filepath.Join(root, "parent_sibling")
+	for _, d := range []string{grandchild, sibling} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := newEventRecorder()
+	m, err := New(20*time.Millisecond, rec.record)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := m.AddRoot("proj", root, 0); err != nil {
+		t.Fatalf("AddRoot: %v", err)
+	}
+	startTestManager(t, m)
+
+	// Move parent (with nested child and grandchild) outside the watched root.
+	if err := os.Rename(parent, filepath.Join(outside, "parent")); err != nil {
+		t.Fatal(err)
+	}
+
+	rec.waitFor(t, 2*time.Second, func(ev Event) bool {
+		return ev.Target == "proj" && ev.AbsPath == parent && ev.Op == OpRemove
+	})
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, removed := range []string{parent, child, grandchild} {
+		if _, exists := m.dirTargets[removed]; exists {
+			t.Fatalf("expected %q to be removed from dirTargets", removed)
+		}
+		if _, exists := m.targetDirs["proj"][removed]; exists {
+			t.Fatalf("expected %q to be removed from targetDirs", removed)
+		}
+	}
+	for _, kept := range []string{root, sibling} {
+		if _, exists := m.dirTargets[kept]; !exists {
+			t.Fatalf("expected %q to remain in dirTargets", kept)
+		}
+		if _, exists := m.targetDirs["proj"][kept]; !exists {
+			t.Fatalf("expected %q to remain in targetDirs", kept)
+		}
+	}
+}
+
+func TestErrorHandler(t *testing.T) {
+	m, err := New(20*time.Millisecond, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	errCh := make(chan error, 1)
+	m.SetErrorHandler(func(e error) {
+		errCh <- e
+	})
+
+	startTestManager(t, m)
+
+	want := errors.New("watcher boom")
+	m.watcher.Errors <- want
+
+	select {
+	case got := <-errCh:
+		if !errors.Is(got, want) {
+			t.Fatalf("expected %v, got %v", want, got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for error handler")
 	}
 }

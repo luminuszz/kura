@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,36 +35,64 @@ type timerKey struct {
 // Manager watches directory trees via fsnotify, resolves owning targets,
 // and emits debounced Events.
 type Manager struct {
-	watcher  *fsnotify.Watcher
-	debounce time.Duration
-	onEvent  func(Event)
+	watcher         *fsnotify.Watcher
+	defaultDebounce time.Duration
+	onEvent         func(Event)
 
-	mu         sync.Mutex
-	dirTargets map[string]map[string]struct{}
-	targetDirs map[string]map[string]struct{}
-	timers     map[timerKey]*time.Timer
-	closed     bool
+	mu              sync.Mutex
+	onError         func(error)
+	dirTargets      map[string]map[string]struct{}
+	targetDirs      map[string]map[string]struct{}
+	targetDebounces map[string]time.Duration
+	timers          map[timerKey]*time.Timer
+	closed          bool
+
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
 }
 
-// New creates a new Manager with the given debounce duration and event callback.
-func New(debounce time.Duration, onEvent func(Event)) (*Manager, error) {
+// New creates a new Manager with the given default debounce duration and event callback.
+func New(defaultDebounce time.Duration, onEvent func(Event)) (*Manager, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
 	return &Manager{
-		watcher:    w,
-		debounce:   debounce,
-		onEvent:    onEvent,
-		dirTargets: make(map[string]map[string]struct{}),
-		targetDirs: make(map[string]map[string]struct{}),
-		timers:     make(map[timerKey]*time.Timer),
+		watcher:         w,
+		defaultDebounce: defaultDebounce,
+		onEvent:         onEvent,
+		dirTargets:      make(map[string]map[string]struct{}),
+		targetDirs:      make(map[string]map[string]struct{}),
+		targetDebounces: make(map[string]time.Duration),
+		timers:          make(map[timerKey]*time.Timer),
 	}, nil
 }
 
+// SetErrorHandler registers an optional callback invoked when the underlying
+// watcher emits an error.
+func (m *Manager) SetErrorHandler(fn func(error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onError = fn
+}
+
 // AddRoot recursively walks root and adds all non-symlink directories to the
-// watcher, associating them with target.
-func (m *Manager) AddRoot(target, root string) error {
+// watcher, associating them with target and configuring the target's debounce
+// duration (falling back to the manager's default debounce if debounce <= 0).
+func (m *Manager) AddRoot(target, root string, debounce time.Duration) error {
+	if debounce <= 0 {
+		debounce = m.defaultDebounce
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.targetDebounces[target] = debounce
+	m.mu.Unlock()
+
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -102,10 +131,13 @@ func (m *Manager) RemoveTarget(target string) error {
 		}
 		delete(m.targetDirs, target)
 	}
+	delete(m.targetDebounces, target)
 
 	for k, t := range m.timers {
 		if k.target == target {
-			t.Stop()
+			if t.Stop() {
+				m.wg.Done()
+			}
 			delete(m.timers, k)
 		}
 	}
@@ -124,9 +156,15 @@ func (m *Manager) Start(ctx context.Context) error {
 				return m.shutdown()
 			}
 			m.handleEvent(ev)
-		case _, ok := <-m.watcher.Errors:
+		case err, ok := <-m.watcher.Errors:
 			if !ok {
 				return m.shutdown()
+			}
+			m.mu.Lock()
+			onErr := m.onError
+			m.mu.Unlock()
+			if onErr != nil && err != nil {
+				onErr(err)
 			}
 		}
 	}
@@ -163,20 +201,27 @@ func (m *Manager) removeWatchedDir(dir string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	targets, ok := m.dirTargets[dir]
-	if !ok {
-		return
-	}
-	for target := range targets {
-		if dirs, exists := m.targetDirs[target]; exists {
-			delete(dirs, dir)
-			if len(dirs) == 0 {
-				delete(m.targetDirs, target)
-			}
+	prefix := dir + string(filepath.Separator)
+	var toRemove []string
+	for d := range m.dirTargets {
+		if d == dir || strings.HasPrefix(d, prefix) {
+			toRemove = append(toRemove, d)
 		}
 	}
-	delete(m.dirTargets, dir)
-	_ = m.watcher.Remove(dir)
+
+	for _, d := range toRemove {
+		targets := m.dirTargets[d]
+		for target := range targets {
+			if dirs, exists := m.targetDirs[target]; exists {
+				delete(dirs, d)
+				if len(dirs) == 0 {
+					delete(m.targetDirs, target)
+				}
+			}
+		}
+		delete(m.dirTargets, d)
+		_ = m.watcher.Remove(d)
+	}
 }
 
 func (m *Manager) resolveTargets(absPath string) []string {
@@ -266,11 +311,21 @@ func (m *Manager) schedule(target, absPath string, op Op) {
 		return
 	}
 	if existing, ok := m.timers[key]; ok {
-		existing.Stop()
+		if existing.Stop() {
+			m.wg.Done()
+		}
 	}
 
+	debounce := m.defaultDebounce
+	if d, ok := m.targetDebounces[target]; ok {
+		debounce = d
+	}
+
+	m.wg.Add(1)
 	var entry *time.Timer
-	entry = time.AfterFunc(m.debounce, func() {
+	entry = time.AfterFunc(debounce, func() {
+		defer m.wg.Done()
+
 		m.mu.Lock()
 		if m.closed || m.timers[key] != entry {
 			m.mu.Unlock()
@@ -287,17 +342,27 @@ func (m *Manager) schedule(target, absPath string, op Op) {
 	m.timers[key] = entry
 }
 
-func (m *Manager) shutdown() error {
-	m.mu.Lock()
-	if m.closed {
+// Close stops the watcher, cancels all pending debounce timers, and waits for
+// any in-flight event callbacks to finish. Close is safe to call multiple times
+// and without calling Start.
+func (m *Manager) Close() error {
+	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.closed = true
+		for k, t := range m.timers {
+			if t.Stop() {
+				m.wg.Done()
+			}
+			delete(m.timers, k)
+		}
 		m.mu.Unlock()
-		return nil
-	}
-	m.closed = true
-	for k, t := range m.timers {
-		t.Stop()
-		delete(m.timers, k)
-	}
-	m.mu.Unlock()
-	return m.watcher.Close()
+
+		m.closeErr = m.watcher.Close()
+		m.wg.Wait()
+	})
+	return m.closeErr
+}
+
+func (m *Manager) shutdown() error {
+	return m.Close()
 }

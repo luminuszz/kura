@@ -152,7 +152,8 @@ func (m Model) renderUploads(width int) string {
 			ratio = 1
 		}
 
-		name := truncate(fmt.Sprintf("%s/%s", u.Target, u.RelPath), max(width/2, 24))
+		const nameColWidth = 36
+		name := truncate(fmt.Sprintf("%s/%s", u.Target, u.RelPath), nameColWidth)
 		bar := m.progress.ViewAs(ratio)
 		meta := fmt.Sprintf(
 			"%s / %s  (%s)",
@@ -160,7 +161,7 @@ func (m Model) renderUploads(width int) string {
 			formatBytes(u.TotalBytes),
 			formatSpeed(u.SpeedBps),
 		)
-		fmt.Fprintf(&b, "%-36s  %s  %s", name, bar, mutedStyle.Render(meta))
+		fmt.Fprintf(&b, "%-*s  %s  %s", nameColWidth, name, bar, mutedStyle.Render(meta))
 	}
 	return b.String()
 }
@@ -251,9 +252,9 @@ func (m Model) renderActivity() string {
 			errStr = "-"
 		}
 		fmt.Fprintf(&b,
-			"%-10s %-10s %-14s %-26s %-8s %10s %s",
+			"%-10s %s %-14s %-26s %-8s %10s %s",
 			ts,
-			truncate(a.Status, 10),
+			formatActivityStatus(a.Status),
 			truncate(a.Target, 14),
 			truncate(a.RelPath, 26),
 			truncate(a.Op, 8),
@@ -329,12 +330,30 @@ func formatSpeed(bps int64) string {
 	return fmt.Sprintf("%d B/s", bps)
 }
 
+func formatActivityStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "ok", "completed":
+		return lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("%-10s", "completed"))
+	case "error", "failed":
+		return lipgloss.NewStyle().Foreground(colorRed).Render(fmt.Sprintf("%-10s", "failed"))
+	default:
+		if status == "" {
+			status = "-"
+		}
+		return mutedStyle.Render(fmt.Sprintf("%-10s", truncate(status, 10)))
+	}
+}
+
 func truncate(s string, maxLen int) string {
-	if maxLen <= 0 || len(s) <= maxLen {
+	if maxLen <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
 	if maxLen <= 3 {
-		return s[:maxLen]
+		return string(runes[:maxLen])
 	}
-	return s[:maxLen-3] + "..."
+	return string(runes[:maxLen-3]) + "..."
 }

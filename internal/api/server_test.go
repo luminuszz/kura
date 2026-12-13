@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,6 +29,7 @@ type mockController struct {
 	resumedTargets []string
 	syncedTargets  []string
 	flushed        int
+	triggerSyncErr error
 }
 
 func (m *mockController) Status(ctx context.Context) (StatusResponse, error) {
@@ -68,7 +72,7 @@ func (m *mockController) TriggerSync(ctx context.Context, target string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.syncedTargets = append(m.syncedTargets, target)
-	return nil
+	return m.triggerSyncErr
 }
 
 func (m *mockController) FlushRetries(ctx context.Context) error {
@@ -424,5 +428,52 @@ func TestUnixSocketAndPermissions(t *testing.T) {
 
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("expected unix socket %s to be removed on shutdown, stat err = %v", sock, err)
+	}
+}
+
+func TestHandleSyncErrors(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{
+			name:       "not found error",
+			err:        errors.New(`target "foo" not found`),
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "unknown target error",
+			err:        errors.New(`unknown target: bar`),
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "internal error",
+			err:        errors.New("database unavailable"),
+			wantStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := &mockController{triggerSyncErr: tc.err}
+			srv := NewServer("", "", "0.1.0", ctrl, events.NewBus())
+			req := httptest.NewRequest(http.MethodPost, "/v1/sync?target=foo", nil)
+			rec := httptest.NewRecorder()
+
+			srv.routes().ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+
+			var body map[string]string
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatalf("decode error response: %v", err)
+			}
+			if body["error"] != tc.err.Error() {
+				t.Fatalf("error = %q, want %q", body["error"], tc.err.Error())
+			}
+		})
 	}
 }

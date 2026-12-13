@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,8 +55,9 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		servers = append(servers, boundServer{
 			srv: &http.Server{
-				Handler:     handler,
-				BaseContext: func(net.Listener) context.Context { return ctx },
+				Handler:           handler,
+				ReadHeaderTimeout: 10 * time.Second,
+				BaseContext:       func(net.Listener) context.Context { return ctx },
 			},
 			ln: ln,
 		})
@@ -92,8 +94,9 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 		servers = append(servers, boundServer{
 			srv: &http.Server{
-				Handler:     handler,
-				BaseContext: func(net.Listener) context.Context { return ctx },
+				Handler:           handler,
+				ReadHeaderTimeout: 10 * time.Second,
+				BaseContext:       func(net.Listener) context.Context { return ctx },
 			},
 			ln: ln,
 		})
@@ -244,6 +247,11 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	target := r.URL.Query().Get("target")
 	if err := s.ctrl.TriggerSync(r.Context(), target); err != nil {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "not found") || strings.Contains(msg, "unknown target") {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}

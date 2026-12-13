@@ -618,3 +618,209 @@ func TestRestore(t *testing.T) {
 		t.Fatalf("expected overwritten plain.txt, got %q", string(gotPlain))
 	}
 }
+
+func TestSyncTarget_TogglingEncryptionTriggersReupload(t *testing.T) {
+	localDir, st, bus, store, tc := setupTestEnv(t, false)
+	writeTestFile(t, filepath.Join(localDir, "doc.txt"), "same content")
+
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rt := &TargetRuntime{Config: tc, Store: store, Identity: nil}
+	cfg := &config.Config{Targets: []config.TargetConfig{tc}}
+	eng := New(cfg, st, bus, map[string]*TargetRuntime{"docs": rt})
+
+	// Initial plaintext upload.
+	if err := eng.SyncTarget(context.Background(), "docs", false); err != nil {
+		t.Fatal(err)
+	}
+	if store.putCalls != 1 {
+		t.Fatalf("expected 1 put, got %d", store.putCalls)
+	}
+	if obj, ok := store.get("docs/doc.txt"); !ok || obj.meta.Encrypted {
+		t.Fatalf("expected unencrypted object, got ok=%v encrypted=%v", ok, obj.meta.Encrypted)
+	}
+
+	// Enable encryption without touching local file -> must re-upload encrypted.
+	rt.Identity = id
+	if err := eng.SyncTarget(context.Background(), "docs", false); err != nil {
+		t.Fatal(err)
+	}
+	if store.putCalls != 2 {
+		t.Fatalf("expected re-upload when encryption enabled, got puts=%d", store.putCalls)
+	}
+	obj, ok := store.get("docs/doc.txt")
+	if !ok || !obj.meta.Encrypted {
+		t.Fatalf("expected encrypted object, got ok=%v encrypted=%v", ok, obj.meta.Encrypted)
+	}
+	var plain bytes.Buffer
+	if err := crypto.DecryptStream(&plain, bytes.NewReader(obj.data), id); err != nil || plain.String() != "same content" {
+		t.Fatalf("decrypt failed: err=%v plain=%q", err, plain.String())
+	}
+
+	// Disable encryption -> must re-upload plaintext via HandleFileEvent as well.
+	rt.Identity = nil
+	if err := eng.HandleFileEvent(context.Background(), "docs", filepath.Join(localDir, "doc.txt"), false); err != nil {
+		t.Fatal(err)
+	}
+	if store.putCalls != 3 {
+		t.Fatalf("expected re-upload when encryption disabled, got puts=%d", store.putCalls)
+	}
+	if obj, ok := store.get("docs/doc.txt"); !ok || obj.meta.Encrypted || string(obj.data) != "same content" {
+		t.Fatalf("expected plaintext object, got ok=%v encrypted=%v data=%q", ok, obj.meta.Encrypted, string(obj.data))
+	}
+}
+
+func TestHandleFileEvent_DirectoryRemovalCleansUpTrackedChildren(t *testing.T) {
+	localDir, st, bus, store, tc := setupTestEnv(t, true)
+	matcher, err := filter.New(localDir, filter.Rules{
+		IncludeFiles: []string{"**/*.txt"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeTestFile(t, filepath.Join(localDir, "folder", "a.txt"), "aaa")
+	writeTestFile(t, filepath.Join(localDir, "folder", "sub", "b.txt"), "bbb")
+	writeTestFile(t, filepath.Join(localDir, "folder_other", "keep.txt"), "keep")
+
+	cfg := &config.Config{Targets: []config.TargetConfig{tc}}
+	eng := New(cfg, st, bus, map[string]*TargetRuntime{
+		"docs": {Config: tc, Store: store, Matcher: matcher},
+	})
+
+	if err := eng.SyncTarget(context.Background(), "docs", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.get("docs/folder/a.txt"); !ok {
+		t.Fatal("expected docs/folder/a.txt uploaded")
+	}
+
+	// Simulate directory removal (e.g. mv folder /tmp/elsewhere).
+	// Note that Matcher.Match("folder", false) would return false because IncludeFiles is ["*.txt"].
+	if err := os.RemoveAll(filepath.Join(localDir, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.HandleFileEvent(context.Background(), "docs", filepath.Join(localDir, "folder"), true); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := store.get("docs/folder/a.txt"); ok {
+		t.Fatal("expected docs/folder/a.txt deleted from remote")
+	}
+	if _, ok := store.get("docs/folder/sub/b.txt"); ok {
+		t.Fatal("expected docs/folder/sub/b.txt deleted from remote")
+	}
+	if rec, _ := st.GetFile(context.Background(), "docs", "folder/a.txt"); rec != nil {
+		t.Fatal("expected folder/a.txt removed from state")
+	}
+	if rec, _ := st.GetFile(context.Background(), "docs", "folder/sub/b.txt"); rec != nil {
+		t.Fatal("expected folder/sub/b.txt removed from state")
+	}
+	// Sibling prefix "folder_other/" must NOT be touched.
+	if _, ok := store.get("docs/folder_other/keep.txt"); !ok {
+		t.Fatal("expected docs/folder_other/keep.txt to remain")
+	}
+}
+
+func TestRestore_DoubleDotFilename_DirectoryMarkers_AndErrorMessages(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	outDir := filepath.Join(tmp, "out")
+	store := newMockStore()
+
+	// Valid filename containing ".."
+	store.setRaw("docs/report..v2.pdf", []byte("pdf-bytes"), s3client.ObjectMeta{})
+	// S3 directory marker keys should be skipped silently
+	store.setRaw("docs/", []byte{}, s3client.ObjectMeta{})
+	store.setRaw("docs/sub/", []byte{}, s3client.ObjectMeta{})
+	// Traversal key should fail and record an error message
+	store.setRaw("docs/../evil.txt", []byte("nope"), s3client.ObjectMeta{})
+	// Encrypted object without identity should fail and record an error message
+	store.setRaw("docs/locked.txt", []byte("ciphertext"), s3client.ObjectMeta{Encrypted: true})
+
+	tc := config.TargetConfig{
+		Name:      "docs",
+		LocalPath: outDir,
+		Bucket:    "b",
+		Prefix:    "docs/",
+	}
+
+	res, err := Restore(ctx, RestoreOptions{
+		Target: tc,
+		Store:  store,
+	})
+	if err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+	if res.Downloaded != 1 {
+		t.Fatalf("expected 1 downloaded (report..v2.pdf), got %+v", res)
+	}
+	if res.Errors != 2 {
+		t.Fatalf("expected 2 errors (traversal + missing identity), got %+v", res)
+	}
+	if len(res.ErrorMessages) != 2 {
+		t.Fatalf("expected 2 ErrorMessages, got %v", res.ErrorMessages)
+	}
+
+	got, err := os.ReadFile(filepath.Join(outDir, "report..v2.pdf"))
+	if err != nil || string(got) != "pdf-bytes" {
+		t.Fatalf("unexpected report..v2.pdf: %q err=%v", string(got), err)
+	}
+}
+
+func TestPerFileSerialization_AndActivityStatus(t *testing.T) {
+	localDir, st, bus, store, tc := setupTestEnv(t, false)
+	fPath := filepath.Join(localDir, "race.txt")
+	writeTestFile(t, fPath, "v1")
+
+	var inPut sync.Mutex
+	concurrent := 0
+	maxConcurrent := 0
+	store.putHook = func(in s3client.PutInput) {
+		inPut.Lock()
+		concurrent++
+		if concurrent > maxConcurrent {
+			maxConcurrent = concurrent
+		}
+		inPut.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		inPut.Lock()
+		concurrent--
+		inPut.Unlock()
+	}
+
+	cfg := &config.Config{Targets: []config.TargetConfig{tc}}
+	eng := New(cfg, st, bus, map[string]*TargetRuntime{
+		"docs": {Config: tc, Store: store},
+	})
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = eng.SyncTarget(context.Background(), "docs", false)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = eng.HandleFileEvent(context.Background(), "docs", fPath, false)
+	}()
+	wg.Wait()
+
+	if maxConcurrent != 1 {
+		t.Fatalf("expected per-file serialization (maxConcurrent=1), got %d", maxConcurrent)
+	}
+	if active := eng.ActiveTransfers(); len(active) != 0 {
+		t.Fatalf("expected no active transfers remaining, got %+v", active)
+	}
+
+	acts, err := st.RecentActivity(context.Background(), 10)
+	if err != nil || len(acts) == 0 {
+		t.Fatalf("expected activity records, got %v err=%v", acts, err)
+	}
+	if acts[0].Status != "completed" {
+		t.Fatalf("expected activity status 'completed', got %q", acts[0].Status)
+	}
+}

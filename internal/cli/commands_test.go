@@ -4,13 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/daviribeiro/kura/internal/config"
+	"github.com/daviribeiro/kura/internal/events"
+	"github.com/daviribeiro/kura/internal/filter"
+	"github.com/daviribeiro/kura/internal/s3client"
 	"github.com/daviribeiro/kura/internal/state"
+	"github.com/daviribeiro/kura/internal/syncer"
 )
 
 func execCLI(t *testing.T, args ...string) (string, error) {
@@ -192,5 +201,181 @@ targets:
 	}
 	if len(parsed.Targets) != 1 || parsed.Targets[0].Name != "docs" || parsed.Targets[0].FileCount != 1 {
 		t.Fatalf("unexpected targets: %+v", parsed.Targets)
+	}
+}
+
+func TestValidateOfflineMissingLocalPath(t *testing.T) {
+	tmp := t.TempDir()
+	missingDir := filepath.Join(tmp, "does-not-exist")
+	cfgPath := filepath.Join(tmp, "missing-dir.yaml")
+	cfgYAML := `api:
+  listen_addr: "127.0.0.1:0"
+  unix_socket: ""
+state_db: "` + filepath.ToSlash(filepath.Join(tmp, "state.db")) + `"
+targets:
+  - name: "docs"
+    local_path: "` + filepath.ToSlash(missingDir) + `"
+    bucket: "test-bucket"
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if _, err := execCLI(t, "validate", "--offline", "--config", cfgPath); err == nil {
+		t.Fatalf("expected validate --offline to fail on missing local_path directory")
+	}
+
+	// Also fail when local_path is a regular file instead of a directory.
+	filePath := filepath.Join(tmp, "not-a-dir.txt")
+	if err := os.WriteFile(filePath, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	fileCfgPath := filepath.Join(tmp, "file-as-dir.yaml")
+	fileCfgYAML := `api:
+  listen_addr: "127.0.0.1:0"
+  unix_socket: ""
+state_db: "` + filepath.ToSlash(filepath.Join(tmp, "state.db")) + `"
+targets:
+  - name: "docs"
+    local_path: "` + filepath.ToSlash(filePath) + `"
+    bucket: "test-bucket"
+`
+	if err := os.WriteFile(fileCfgPath, []byte(fileCfgYAML), 0o644); err != nil {
+		t.Fatalf("write file config: %v", err)
+	}
+	if _, err := execCLI(t, "validate", "--offline", "--config", fileCfgPath); err == nil {
+		t.Fatalf("expected validate --offline to fail when local_path is not a directory")
+	}
+}
+
+type blockingObjectStore struct {
+	startedOnce sync.Once
+	started     chan struct{}
+	release     chan struct{}
+}
+
+func (b *blockingObjectStore) HeadBucket(context.Context) error { return nil }
+
+func (b *blockingObjectStore) PutObject(ctx context.Context, _ s3client.PutInput) error {
+	b.startedOnce.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *blockingObjectStore) GetObject(context.Context, string) (io.ReadCloser, s3client.ObjectMeta, error) {
+	return nil, s3client.ObjectMeta{}, errors.New("not implemented")
+}
+
+func (b *blockingObjectStore) HeadObject(context.Context, string) (*s3client.ObjectMeta, error) {
+	return nil, nil
+}
+
+func (b *blockingObjectStore) DeleteObject(context.Context, string) error { return nil }
+
+func (b *blockingObjectStore) ListObjects(context.Context, string) ([]s3client.ObjectMeta, error) {
+	return nil, nil
+}
+
+func TestDaemonControllerShutdownWaitsAndRejectsTriggers(t *testing.T) {
+	tmp := t.TempDir()
+	localDir := filepath.Join(tmp, "docs")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatalf("mkdir localDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "hello.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write sample file: %v", err)
+	}
+
+	st, err := state.Open(filepath.Join(tmp, "state.db"))
+	if err != nil {
+		t.Fatalf("open state db: %v", err)
+	}
+	defer st.Close()
+
+	tc := config.TargetConfig{
+		Name:                 "docs",
+		LocalPath:            localDir,
+		Bucket:               "test-bucket",
+		MaxConcurrency:       1,
+		MultipartChunkSizeMB: 32,
+		StorageClass:         "STANDARD",
+	}
+	cfg := &config.Config{
+		Targets: []config.TargetConfig{tc},
+	}
+	matcher, err := filter.New(localDir, filter.Rules{})
+	if err != nil {
+		t.Fatalf("compile filter: %v", err)
+	}
+
+	store := &blockingObjectStore{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	runtimes := map[string]*syncer.TargetRuntime{
+		"docs": {
+			Config:  tc,
+			Store:   store,
+			Matcher: matcher,
+		},
+	}
+
+	bus := events.NewBus()
+	engine := syncer.New(cfg, st, bus, runtimes)
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ctrl := &daemonController{
+		baseCtx: baseCtx,
+		cfg:     cfg,
+		store:   st,
+		bus:     bus,
+		engine:  engine,
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	if err := ctrl.TriggerSync(context.Background(), "docs"); err != nil {
+		t.Fatalf("TriggerSync failed: %v", err)
+	}
+
+	select {
+	case <-store.started:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for in-flight PutObject to start")
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		ctrl.Wait()
+	}()
+
+	// Wait() must block while background sync is in-flight.
+	select {
+	case <-waitDone:
+		t.Fatalf("ctrl.Wait() returned before in-flight background sync completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Triggers after shutdown starts must be rejected.
+	if err := ctrl.TriggerSync(context.Background(), "docs"); err == nil {
+		t.Fatalf("expected TriggerSync to fail during/after shutdown")
+	}
+	if err := ctrl.FlushRetries(context.Background()); err == nil {
+		t.Fatalf("expected FlushRetries to fail during/after shutdown")
+	}
+
+	// Releasing the in-flight upload (and cancelling baseCtx) must allow Wait() to return.
+	close(store.release)
+	cancel()
+
+	select {
+	case <-waitDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("ctrl.Wait() did not return after in-flight work finished")
 	}
 }

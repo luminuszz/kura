@@ -93,6 +93,82 @@ func TestMapStorageClass(t *testing.T) {
 	}
 }
 
+func TestS3Store_PutObject_RejectsInvalidR2StorageClass(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+	var reqCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount++
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	store, err := NewS3Store(context.Background(), config.TargetConfig{
+		Name:           "r2-test",
+		Bucket:         "test-bucket",
+		R2AccountID:    "acct123",
+		Endpoint:       srv.URL,
+		ForcePathStyle: true,
+		StorageClass:   "STANDARD",
+	})
+	if err != nil {
+		t.Fatalf("NewS3Store: %v", err)
+	}
+
+	err = store.PutObject(context.Background(), PutInput{
+		Key:          "file.bin",
+		Body:         strings.NewReader("payload"),
+		Size:         7,
+		StorageClass: "GLACIER",
+	})
+	if err == nil {
+		t.Fatal("PutObject expected error for GLACIER on R2, got nil")
+	}
+	if reqCount != 0 {
+		t.Fatalf("expected 0 HTTP requests on invalid R2 storage class, got %d", reqCount)
+	}
+
+	// Also reject invalid default storage class when PutInput.StorageClass is empty.
+	glacierStore, err := NewS3Store(context.Background(), config.TargetConfig{
+		Name:           "r2-glacier-default",
+		Bucket:         "test-bucket",
+		R2AccountID:    "acct123",
+		Endpoint:       srv.URL,
+		ForcePathStyle: true,
+		StorageClass:   "GLACIER",
+	})
+	if err != nil {
+		t.Fatalf("NewS3Store: %v", err)
+	}
+	err = glacierStore.PutObject(context.Background(), PutInput{
+		Key:  "file.bin",
+		Body: strings.NewReader("payload"),
+		Size: 7,
+	})
+	if err == nil {
+		t.Fatal("PutObject expected error for default GLACIER on R2, got nil")
+	}
+	if reqCount != 0 {
+		t.Fatalf("expected 0 HTTP requests on invalid default R2 storage class, got %d", reqCount)
+	}
+
+	// Valid R2 storage class should succeed.
+	err = store.PutObject(context.Background(), PutInput{
+		Key:          "file.bin",
+		Body:         strings.NewReader("payload"),
+		Size:         7,
+		StorageClass: "STANDARD_IA",
+	})
+	if err != nil {
+		t.Fatalf("PutObject failed for STANDARD_IA on R2: %v", err)
+	}
+	if reqCount != 1 {
+		t.Fatalf("expected 1 HTTP request for valid R2 storage class, got %d", reqCount)
+	}
+}
+
 func TestNewS3Store_R2Config(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")

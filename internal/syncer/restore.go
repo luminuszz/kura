@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,6 +32,7 @@ type RestoreResult struct {
 	SkippedIdentical int
 	SkippedConflict  int
 	Errors           int
+	ErrorMessages    []string
 }
 
 // Restore downloads remote objects under Target.Prefix + opts.Prefix into OutputDir,
@@ -55,12 +57,19 @@ func Restore(ctx context.Context, opts RestoreOptions) (*RestoreResult, error) {
 			return res, err
 		}
 
+		if strings.HasSuffix(obj.Key, "/") {
+			continue
+		}
 		rel := obj.Key
 		if basePrefix != "" {
 			rel = strings.TrimPrefix(rel, basePrefix+"/")
 		}
+		if rel == "" {
+			continue
+		}
 		if isUnsafeRelPath(rel) {
 			res.Errors++
+			res.ErrorMessages = append(res.ErrorMessages, fmt.Sprintf("%s: unsafe relative path", obj.Key))
 			continue
 		}
 
@@ -69,6 +78,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (*RestoreResult, error) {
 			localHash, _, hashErr := crypto.HashFileSHA256(destPath)
 			if hashErr != nil {
 				res.Errors++
+				res.ErrorMessages = append(res.ErrorMessages, fmt.Sprintf("%s: %v", rel, hashErr))
 				continue
 			}
 
@@ -88,6 +98,10 @@ func Restore(ctx context.Context, opts RestoreOptions) (*RestoreResult, error) {
 				res.SkippedConflict++
 				continue
 			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			res.Errors++
+			res.ErrorMessages = append(res.ErrorMessages, fmt.Sprintf("%s: %v", rel, statErr))
+			continue
 		}
 
 		if opts.DryRun {
@@ -97,6 +111,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (*RestoreResult, error) {
 
 		if err := downloadAndWrite(ctx, opts, obj.Key, destPath); err != nil {
 			res.Errors++
+			res.ErrorMessages = append(res.ErrorMessages, fmt.Sprintf("%s: %v", rel, err))
 			continue
 		}
 		res.Downloaded++
@@ -154,8 +169,13 @@ func downloadAndWrite(ctx context.Context, opts RestoreOptions, key, destPath st
 }
 
 func isUnsafeRelPath(rel string) bool {
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") {
+	if rel == "" || strings.HasPrefix(rel, "/") {
 		return true
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == ".." {
+			return true
+		}
 	}
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {

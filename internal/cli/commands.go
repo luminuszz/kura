@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -77,11 +76,7 @@ func newKeygenCmd() *cobra.Command {
 				}
 				path = filepath.Join(home, ".config", "kura", "age.key")
 			} else {
-				var err error
-				path, err = expandHomePath(path)
-				if err != nil {
-					return err
-				}
+				path = config.ExpandPath(path)
 			}
 
 			pub, err := crypto.GenerateKeyFile(path)
@@ -113,6 +108,13 @@ func newValidateCmd(opts *rootOptions) *cobra.Command {
 
 			ctx := cmd.Context()
 			for _, t := range cfg.Targets {
+				info, err := os.Stat(t.LocalPath)
+				if err != nil {
+					return fmt.Errorf("target %q local_path %q: %w", t.Name, t.LocalPath, err)
+				}
+				if !info.IsDir() {
+					return fmt.Errorf("target %q local_path %q is not a directory", t.Name, t.LocalPath)
+				}
 				if t.Encryption.Enabled {
 					if _, err := crypto.LoadIdentity(t.Encryption.KeyFile); err != nil {
 						return fmt.Errorf("target %q encryption key: %w", t.Name, err)
@@ -165,9 +167,22 @@ func newSyncCmd(opts *rootOptions) *cobra.Command {
 			defer st.Close()
 
 			ctx := cmd.Context()
-			runtimes, err := buildTargetRuntimes(ctx, cfg)
-			if err != nil {
-				return err
+			var runtimes map[string]*syncer.TargetRuntime
+			if targetName != "" {
+				tc, err := resolveTargetConfig(cfg, targetName)
+				if err != nil {
+					return err
+				}
+				rt, err := buildTargetRuntime(ctx, tc)
+				if err != nil {
+					return err
+				}
+				runtimes = map[string]*syncer.TargetRuntime{tc.Name: rt}
+			} else {
+				runtimes, err = buildTargetRuntimes(ctx, cfg)
+				if err != nil {
+					return err
+				}
 			}
 
 			engine := syncer.New(cfg, st, events.NewBus(), runtimes)
@@ -228,10 +243,7 @@ func newRestoreCmd(opts *rootOptions) *cobra.Command {
 			}
 
 			if outputDir != "" {
-				outputDir, err = expandHomePath(outputDir)
-				if err != nil {
-					return err
-				}
+				outputDir = config.ExpandPath(outputDir)
 			}
 
 			res, err := syncer.Restore(ctx, syncer.RestoreOptions{
@@ -253,6 +265,12 @@ func newRestoreCmd(opts *rootOptions) *cobra.Command {
 			fmt.Fprintf(out, "  SkippedIdentical:  %d\n", res.SkippedIdentical)
 			fmt.Fprintf(out, "  SkippedConflict:   %d\n", res.SkippedConflict)
 			fmt.Fprintf(out, "  Errors:            %d\n", res.Errors)
+			for _, msg := range res.ErrorMessages {
+				fmt.Fprintln(cmd.ErrOrStderr(), msg)
+			}
+			if res.Errors > 0 {
+				return fmt.Errorf("restore completed with %d error(s)", res.Errors)
+			}
 			return nil
 		},
 	}
@@ -547,18 +565,4 @@ func resolveTargetConfig(cfg *config.Config, name string) (config.TargetConfig, 
 		}
 	}
 	return config.TargetConfig{}, fmt.Errorf("target %q not found in config", name)
-}
-
-func expandHomePath(p string) (string, error) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve home directory: %w", err)
-		}
-		if p == "~" {
-			return home, nil
-		}
-		return filepath.Join(home, p[2:]), nil
-	}
-	return p, nil
 }

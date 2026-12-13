@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -60,12 +61,12 @@ func runDaemon(parentCtx context.Context, cfgPath string, logger *slog.Logger) e
 	engine := syncer.New(cfg, st, bus, runtimes)
 
 	ctrl := &daemonController{
-		ctx:    daemonCtx,
-		cfg:    cfg,
-		store:  st,
-		bus:    bus,
-		engine: engine,
-		logger: logger,
+		baseCtx: daemonCtx,
+		cfg:     cfg,
+		store:   st,
+		bus:     bus,
+		engine:  engine,
+		logger:  logger,
 	}
 
 	if err := ctrl.startWatcher(cfg, engine); err != nil {
@@ -87,14 +88,12 @@ func runDaemon(parentCtx context.Context, cfgPath string, logger *slog.Logger) e
 		}
 	}()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	ctrl.goBackground(func(ctx context.Context) {
 		logger.Info("starting initial sync")
-		if err := ctrl.currentEngine().SyncAll(daemonCtx, false); err != nil && !errors.Is(err, context.Canceled) {
+		if err := ctrl.currentEngine().SyncAll(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Error("initial sync completed with errors", "error", err)
 		}
-	}()
+	})
 
 	wg.Add(1)
 	go func() {
@@ -134,8 +133,10 @@ func runDaemon(parentCtx context.Context, cfgPath string, logger *slog.Logger) e
 		cancel()
 	}
 
+	cancel()
 	ctrl.stopWatcher()
 	wg.Wait()
+	ctrl.Wait()
 	logger.Info("daemon stopped")
 	return runErr
 }
@@ -216,7 +217,7 @@ func watchConfigAndSignals(ctx context.Context, cfgPath string, ctrl *daemonCont
 
 type daemonController struct {
 	mu            sync.RWMutex
-	ctx           context.Context
+	baseCtx       context.Context
 	cfg           *config.Config
 	store         state.Store
 	bus           *events.Bus
@@ -224,6 +225,34 @@ type daemonController struct {
 	watcherCancel context.CancelFunc
 	watcherDone   chan struct{}
 	logger        *slog.Logger
+	bgWG          sync.WaitGroup
+	shuttingDown  atomic.Bool
+}
+
+func (c *daemonController) goBackground(fn func(ctx context.Context)) bool {
+	c.mu.RLock()
+	if c.shuttingDown.Load() {
+		c.mu.RUnlock()
+		return false
+	}
+	c.bgWG.Add(1)
+	c.mu.RUnlock()
+
+	go func() {
+		defer c.bgWG.Done()
+		if c.shuttingDown.Load() {
+			return
+		}
+		fn(c.baseCtx)
+	}()
+	return true
+}
+
+func (c *daemonController) Wait() {
+	c.mu.Lock()
+	c.shuttingDown.Store(true)
+	c.mu.Unlock()
+	c.bgWG.Wait()
 }
 
 func (c *daemonController) currentEngine() *syncer.Engine {
@@ -234,7 +263,7 @@ func (c *daemonController) currentEngine() *syncer.Engine {
 
 func (c *daemonController) startWatcher(cfg *config.Config, engine *syncer.Engine) error {
 	debounce := time.Duration(cfg.Defaults.DebounceMS) * time.Millisecond
-	wCtx, wCancel := context.WithCancel(c.ctx)
+	wCtx, wCancel := context.WithCancel(c.baseCtx)
 
 	mgr, err := watcher.New(debounce, func(ev watcher.Event) {
 		if err := engine.HandleFileEvent(wCtx, ev.Target, ev.AbsPath, ev.Op == watcher.OpRemove); err != nil && !errors.Is(err, context.Canceled) {
@@ -245,10 +274,18 @@ func (c *daemonController) startWatcher(cfg *config.Config, engine *syncer.Engin
 		wCancel()
 		return err
 	}
+	mgr.SetErrorHandler(func(err error) {
+		if c.logger != nil {
+			c.logger.Error("watcher error", "err", err)
+		} else {
+			slog.Error("watcher error", "err", err)
+		}
+	})
 
 	for _, t := range cfg.Targets {
-		if err := mgr.AddRoot(t.Name, t.LocalPath); err != nil {
+		if err := mgr.AddRoot(t.Name, t.LocalPath, time.Duration(t.DebounceMS)*time.Millisecond); err != nil {
 			wCancel()
+			_ = mgr.Close()
 			return fmt.Errorf("watch target %q (%s): %w", t.Name, t.LocalPath, err)
 		}
 	}
@@ -291,7 +328,7 @@ func (c *daemonController) reload(cfgPath string) {
 		return
 	}
 
-	runtimes, err := buildTargetRuntimes(c.ctx, newCfg)
+	runtimes, err := buildTargetRuntimes(c.baseCtx, newCfg)
 	if err != nil {
 		c.logger.Error("rebuild target runtimes failed; keeping previous config", "error", err)
 		return
@@ -299,14 +336,24 @@ func (c *daemonController) reload(cfgPath string) {
 
 	oldEngine := c.currentEngine()
 	newEngine := syncer.New(newCfg, c.store, c.bus, runtimes)
-	if oldEngine != nil && oldEngine.IsGlobalPaused() {
-		newEngine.Pause("")
+	if oldEngine != nil {
+		if oldEngine.IsGlobalPaused() {
+			newEngine.Pause("")
+		} else {
+			for _, t := range newCfg.Targets {
+				if oldEngine.IsPaused(t.Name) {
+					newEngine.Pause(t.Name)
+				}
+			}
+		}
 	}
 
 	c.stopWatcher()
 	if err := c.startWatcher(newCfg, newEngine); err != nil {
 		c.logger.Error("restart watcher failed on reload; keeping previous engine", "error", err)
-		_ = c.startWatcher(c.cfg, oldEngine)
+		if rbErr := c.startWatcher(c.cfg, oldEngine); rbErr != nil {
+			c.logger.Error("rollback watcher failed on reload", "error", rbErr)
+		}
 		return
 	}
 
@@ -316,11 +363,11 @@ func (c *daemonController) reload(cfgPath string) {
 	c.mu.Unlock()
 
 	c.logger.Info("configuration reloaded", "targets", len(newCfg.Targets))
-	go func() {
-		if err := newEngine.SyncAll(c.ctx, false); err != nil && !errors.Is(err, context.Canceled) {
+	c.goBackground(func(ctx context.Context) {
+		if err := newEngine.SyncAll(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
 			c.logger.Error("post-reload sync failed", "error", err)
 		}
-	}()
+	})
 }
 
 func (c *daemonController) Status(ctx context.Context) (api.StatusResponse, error) {
@@ -441,6 +488,9 @@ func (c *daemonController) Resume(target string) {
 }
 
 func (c *daemonController) TriggerSync(_ context.Context, target string) error {
+	if c.shuttingDown.Load() {
+		return errors.New("daemon is shutting down")
+	}
 	eng := c.currentEngine()
 	if target != "" {
 		found := false
@@ -453,31 +503,40 @@ func (c *daemonController) TriggerSync(_ context.Context, target string) error {
 		if !found {
 			return fmt.Errorf("unknown target %q", target)
 		}
-		go func() {
-			if err := eng.SyncTarget(c.ctx, target, false); err != nil && !errors.Is(err, context.Canceled) {
+		if !c.goBackground(func(ctx context.Context) {
+			if err := eng.SyncTarget(ctx, target, false); err != nil && !errors.Is(err, context.Canceled) {
 				c.logger.Error("triggered sync failed", "target", target, "error", err)
 			}
-		}()
+		}) {
+			return errors.New("daemon is shutting down")
+		}
 		return nil
 	}
 
-	go func() {
-		if err := eng.SyncAll(c.ctx, false); err != nil && !errors.Is(err, context.Canceled) {
+	if !c.goBackground(func(ctx context.Context) {
+		if err := eng.SyncAll(ctx, false); err != nil && !errors.Is(err, context.Canceled) {
 			c.logger.Error("triggered sync all failed", "error", err)
 		}
-	}()
+	}) {
+		return errors.New("daemon is shutting down")
+	}
 	return nil
 }
 
 func (c *daemonController) FlushRetries(ctx context.Context) error {
+	if c.shuttingDown.Load() {
+		return errors.New("daemon is shutting down")
+	}
 	if err := c.store.FlushRetries(ctx); err != nil {
 		return err
 	}
 	eng := c.currentEngine()
-	go func() {
-		if err := eng.ProcessRetries(c.ctx); err != nil && !errors.Is(err, context.Canceled) {
+	if !c.goBackground(func(bgCtx context.Context) {
+		if err := eng.ProcessRetries(bgCtx); err != nil && !errors.Is(err, context.Canceled) {
 			c.logger.Error("flush retries failed", "error", err)
 		}
-	}()
+	}) {
+		return errors.New("daemon is shutting down")
+	}
 	return nil
 }

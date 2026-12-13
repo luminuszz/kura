@@ -38,15 +38,13 @@ type APIConfig struct {
 // UnmarshalYAML distinguishes an omitted unix_socket from an explicit empty string.
 func (a *APIConfig) UnmarshalYAML(value *yaml.Node) error {
 	var raw struct {
-		ListenAddr *string `yaml:"listen_addr"`
+		ListenAddr string  `yaml:"listen_addr"`
 		UnixSocket *string `yaml:"unix_socket"`
 	}
 	if err := value.Decode(&raw); err != nil {
 		return err
 	}
-	if raw.ListenAddr != nil {
-		a.ListenAddr = *raw.ListenAddr
-	}
+	a.ListenAddr = raw.ListenAddr
 	if raw.UnixSocket != nil {
 		a.UnixSocket = *raw.UnixSocket
 	}
@@ -66,17 +64,15 @@ type DefaultsConfig struct {
 	ExcludeFiles         []string `yaml:"exclude_files"`
 	ExcludeFileTypes     []string `yaml:"exclude_files_types"`
 
-	hasDebounceMS           bool
-	hasMaxConcurrency       bool
-	hasMultipartChunkSizeMB bool
+	hasDebounceMS bool
 }
 
-// UnmarshalYAML tracks explicitly provided numeric defaults so 0 is preserved.
+// UnmarshalYAML tracks explicitly provided debounce_ms so 0 is preserved.
 func (d *DefaultsConfig) UnmarshalYAML(value *yaml.Node) error {
 	type defaultsAlias struct {
 		DebounceMS           *int     `yaml:"debounce_ms"`
-		MaxConcurrency       *int     `yaml:"max_concurrency"`
-		MultipartChunkSizeMB *int     `yaml:"multipart_chunk_size_mb"`
+		MaxConcurrency       int      `yaml:"max_concurrency"`
+		MultipartChunkSizeMB int      `yaml:"multipart_chunk_size_mb"`
 		MaxFileSize          int64    `yaml:"max_file_size"`
 		DeleteRemote         *bool    `yaml:"delete_remote"`
 		RespectGitignore     *bool    `yaml:"respect_gitignore"`
@@ -93,14 +89,8 @@ func (d *DefaultsConfig) UnmarshalYAML(value *yaml.Node) error {
 		d.DebounceMS = *raw.DebounceMS
 		d.hasDebounceMS = true
 	}
-	if raw.MaxConcurrency != nil {
-		d.MaxConcurrency = *raw.MaxConcurrency
-		d.hasMaxConcurrency = true
-	}
-	if raw.MultipartChunkSizeMB != nil {
-		d.MultipartChunkSizeMB = *raw.MultipartChunkSizeMB
-		d.hasMultipartChunkSizeMB = true
-	}
+	d.MaxConcurrency = raw.MaxConcurrency
+	d.MultipartChunkSizeMB = raw.MultipartChunkSizeMB
 	d.MaxFileSize = raw.MaxFileSize
 	d.DeleteRemote = raw.DeleteRemote
 	d.RespectGitignore = raw.RespectGitignore
@@ -265,18 +255,15 @@ func Load(path string) (*Config, error) {
 
 	applyDefaults(cfg)
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve home directory: %w", err)
-	}
-
 	if cfg.StateDB == "" {
 		cfg.StateDB = defaultStateDB
 	}
-	cfg.StateDB = expandTilde(cfg.StateDB, home)
+	cfg.StateDB = ExpandPath(cfg.StateDB)
 
 	for i := range cfg.Targets {
-		mergeTargetDefaults(&cfg.Targets[i], &cfg.Defaults, home)
+		if err := mergeTargetDefaults(&cfg.Targets[i], &cfg.Defaults); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -296,10 +283,10 @@ func applyDefaults(cfg *Config) {
 	if !cfg.Defaults.hasDebounceMS {
 		cfg.Defaults.DebounceMS = defaultDebounceMS
 	}
-	if !cfg.Defaults.hasMaxConcurrency {
+	if cfg.Defaults.MaxConcurrency == 0 {
 		cfg.Defaults.MaxConcurrency = defaultMaxConcurrency
 	}
-	if !cfg.Defaults.hasMultipartChunkSizeMB {
+	if cfg.Defaults.MultipartChunkSizeMB == 0 {
 		cfg.Defaults.MultipartChunkSizeMB = defaultMultipartChunkSizeMB
 	}
 	if cfg.Defaults.DeleteRemote == nil {
@@ -315,9 +302,16 @@ func applyDefaults(cfg *Config) {
 	}
 }
 
-func mergeTargetDefaults(t *TargetConfig, d *DefaultsConfig, home string) {
-	t.LocalPath = expandTilde(t.LocalPath, home)
-	t.Encryption.KeyFile = expandTilde(t.Encryption.KeyFile, home)
+func mergeTargetDefaults(t *TargetConfig, d *DefaultsConfig) error {
+	t.LocalPath = ExpandPath(t.LocalPath)
+	if t.LocalPath != "" {
+		abs, err := filepath.Abs(t.LocalPath)
+		if err != nil {
+			return fmt.Errorf("target %q: resolve local_path %q: %w", t.Name, t.LocalPath, err)
+		}
+		t.LocalPath = filepath.Clean(abs)
+	}
+	t.Encryption.KeyFile = ExpandPath(t.Encryption.KeyFile)
 
 	if !t.hasDebounceMS {
 		t.DebounceMS = d.DebounceMS
@@ -347,6 +341,7 @@ func mergeTargetDefaults(t *TargetConfig, d *DefaultsConfig, home string) {
 	}
 	t.ExcludeFiles = mergeSlices(d.ExcludeFiles, t.ExcludeFiles)
 	t.ExcludeFileTypes = mergeSlices(d.ExcludeFileTypes, t.ExcludeFileTypes)
+	return nil
 }
 
 func mergeSlices(base, extra []string) []string {
@@ -359,14 +354,20 @@ func mergeSlices(base, extra []string) []string {
 	return out
 }
 
-func expandTilde(p, home string) string {
-	if p == "~" {
-		return home
+// ExpandPath expands a leading ~ or ~/ to the current user's home directory.
+func ExpandPath(path string) string {
+	if path == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return path
 	}
-	if strings.HasPrefix(p, "~/") {
-		return filepath.Join(home, p[2:])
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
 	}
-	return p
+	return path
 }
 
 // Validate checks that the configuration satisfies all invariants.
