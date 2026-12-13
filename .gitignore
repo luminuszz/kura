@@ -1,0 +1,13 @@
+# Binaries & build artifacts
+/kura
+*.exe
+*.test
+*.out
+
+# Superpowers scratch
+.superpowers/
+
+# Local config / keys / db
+*.db
+*.key
+config.yaml
