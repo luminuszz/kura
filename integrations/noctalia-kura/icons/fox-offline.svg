@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
-  <!-- Okami-v4 style geometric Kitsune: Offline / Error -->
-  <path d="M13 24 L14 10 L21 17 L27 17 L34 10 L35 24 L40 28 L31 36 L26 40 L22 40 L17 36 L8 28 Z" fill="#0b0e14" stroke="#64748b" stroke-width="2.6" stroke-linejoin="miter"/>
-  <circle cx="24" cy="21" r="5" fill="none" stroke="#e63946" stroke-width="2.2"/>
-  <path d="M16 26 L20 28 M32 26 L28 28" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
-  <polygon points="22,34 26,34 24,37" fill="#64748b"/>
+  <!-- Sleek Okami-style Kitsune: Offline / Error -->
+  <path d="M14 23 L15 10 L21 16.5 L27 16.5 L33 10 L34 23 L38.5 27 L30 35 L25.5 39 L22.5 39 L18 35 L9.5 27 Z" fill="#cbd5e1" opacity="0.65"/>
+  <circle cx="24" cy="20.5" r="4.2" fill="none" stroke="#e63946" stroke-width="2"/>
+  <path d="M16.5 25.5 L20 27.5 M31.5 25.5 L28 27.5" stroke="#0b0e14" stroke-width="2" stroke-linecap="round"/>
+  <polygon points="22.3,33.5 25.7,33.5 24,36.2" fill="#0b0e14"/>
 </svg>

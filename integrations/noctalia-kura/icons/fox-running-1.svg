@@ -1,19 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
-  <!-- Okami-v4 style geometric Kitsune: Running Frame 1 -->
-  <!-- Crimson sun seal -->
-  <circle cx="24" cy="14" r="6.5" fill="none" stroke="#e63946" stroke-width="2.4"/>
-  <!-- Sharp streaming tail -->
-  <path d="M5 24 L13 21 L18 25 L11 28 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.4" stroke-linejoin="miter"/>
-  <path d="M5 24 L9.5 22.4 L11 25.2 Z" fill="#e63946"/>
-  <!-- Extended hind leg -->
-  <path d="M17 28 L10 38 L13.5 38 L21 29" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <!-- Extended front leg -->
-  <path d="M31 28 L39 37 L35.5 38 L28 29" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
-  <!-- Geometric body -->
-  <path d="M16 24 L31 22 L34 27 L19 29 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.6" stroke-linejoin="miter"/>
-  <!-- Angular Kitsune head -->
-  <path d="M29 22 L31 13 L35 19 L40 13 L39 21 L44 25 L36 27 L32 25 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.5" stroke-linejoin="miter"/>
-  <!-- Slanted Okami eye & nose -->
-  <polygon points="35,21.5 38.5,22.2 36,23.6" fill="#f8fafc"/>
-  <polygon points="42.5,24.2 44.5,25 42.5,26" fill="#e63946"/>
+  <!-- Sleek White Okami-style Kitsune: Running Frame 1 (full leap) -->
+  <!-- Subtle crimson sun ring -->
+  <circle cx="24" cy="15" r="7.5" fill="none" stroke="#e63946" stroke-width="2" opacity="0.9"/>
+  <!-- Long slender streaming white tail -->
+  <path d="M2 23 C7 18, 12 19, 15 23 C11 25.5, 6 25.5, 2 23 Z" fill="#f8fafc"/>
+  <path d="M2 23 C4.2 21.3, 6.2 21.3, 7.6 22.3 C6 23.8, 3.8 24, 2 23 Z" fill="#e63946"/>
+  <!-- Slender extended hind leg -->
+  <path d="M15 25.5 L6 36 L9.5 36.5 L18.5 26.5 Z" fill="#f8fafc"/>
+  <!-- Slender extended front leg -->
+  <path d="M31 24.5 L41 34.5 L38 35.8 L28.5 26 Z" fill="#f8fafc"/>
+  <!-- Sleek narrow torso -->
+  <path d="M13 23.5 C19 20.5, 27 20.5, 33 22.5 L32 26 C26 26.5, 18 26.5, 14 25.5 Z" fill="#f8fafc"/>
+  <!-- Sleek angular Kitsune head & pointed snout -->
+  <path d="M30 22 L31.5 11.5 L35.5 18 L40.5 12 L39.5 19.5 L46 23.5 L36.5 26 L31.5 24.5 Z" fill="#f8fafc"/>
+  <!-- Dark inner ear & fierce eye slit -->
+  <polygon points="32.7,14.2 33.4,18.2 35,18.5" fill="#0b0e14"/>
+  <polygon points="36.2,20.8 40,21.8 37.2,23" fill="#0b0e14"/>
+  <!-- Crimson nose tip -->
+  <circle cx="45.2" cy="23.5" r="1.2" fill="#e63946"/>
 </svg>
