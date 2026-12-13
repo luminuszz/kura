@@ -1,24 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- Running Fox Frame 1 (extended stride) -->
-  <!-- Tail -->
-  <path d="M2 15 C5 12, 9 13, 12 16 C9 18, 5 18, 2 15 Z" fill="#f97316"/>
-  <path d="M2 15 C3.5 13.8, 5 13.8, 6 14.5 C4.8 15.8, 3.4 16, 2 15 Z" fill="#fef3c7"/>
-  <!-- Back leg extended -->
-  <path d="M10 18 L6 25 L8 26 L13 19 Z" fill="#ea580c"/>
-  <!-- Front leg extended -->
-  <path d="M21 18 L27 24 L25 25.5 L19 19.5 Z" fill="#ea580c"/>
-  <!-- Body -->
-  <ellipse cx="16.5" cy="17" rx="6.5" ry="3.6" transform="rotate(-6 16.5 17)" fill="#f97316"/>
-  <!-- Chest highlight -->
-  <path d="M20 15.5 C22 16, 23 17.5, 21.5 19 C19.5 19.5, 18.5 18, 20 15.5 Z" fill="#fef3c7"/>
-  <!-- Head -->
-  <path d="M20 12 L25 11 L29 14.5 L24 17 L20 15.5 Z" fill="#f97316"/>
-  <!-- Ears -->
-  <polygon points="21,12 22,7 24.5,11" fill="#ea580c"/>
-  <polygon points="23.5,11.5 25,7.5 26.5,11.5" fill="#f97316"/>
-  <!-- Cheek & snout -->
-  <path d="M24 14.5 L29 14.5 L25 17 L22 16 Z" fill="#fef3c7"/>
-  <!-- Nose & eye -->
-  <circle cx="29" cy="14.5" r="1.1" fill="#1e293b"/>
-  <circle cx="24.5" cy="13.3" r="0.9" fill="#1e293b"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- Okami-v4 style geometric Kitsune: Running Frame 1 -->
+  <!-- Crimson sun seal -->
+  <circle cx="24" cy="14" r="6.5" fill="none" stroke="#e63946" stroke-width="2.4"/>
+  <!-- Sharp streaming tail -->
+  <path d="M5 24 L13 21 L18 25 L11 28 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.4" stroke-linejoin="miter"/>
+  <path d="M5 24 L9.5 22.4 L11 25.2 Z" fill="#e63946"/>
+  <!-- Extended hind leg -->
+  <path d="M17 28 L10 38 L13.5 38 L21 29" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Extended front leg -->
+  <path d="M31 28 L39 37 L35.5 38 L28 29" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Geometric body -->
+  <path d="M16 24 L31 22 L34 27 L19 29 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.6" stroke-linejoin="miter"/>
+  <!-- Angular Kitsune head -->
+  <path d="M29 22 L31 13 L35 19 L40 13 L39 21 L44 25 L36 27 L32 25 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.5" stroke-linejoin="miter"/>
+  <!-- Slanted Okami eye & nose -->
+  <polygon points="35,21.5 38.5,22.2 36,23.6" fill="#f8fafc"/>
+  <polygon points="42.5,24.2 44.5,25 42.5,26" fill="#e63946"/>
 </svg>

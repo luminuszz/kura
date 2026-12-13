@@ -1,23 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- Sleeping Curled Fox -->
-  <!-- Curled body -->
-  <path d="M6 21 C6 13, 14 11, 21 13 C25 14, 27 18, 25 22 C23 25, 10 26, 6 21 Z" fill="#f97316"/>
-  <!-- Tail wrapped around front -->
-  <path d="M7 22 C11 25, 19 25.5, 24 22 C22 19, 15 19.5, 10 20.5 Z" fill="#ea580c"/>
-  <path d="M20 23 C22 23, 23.5 22.5, 24.5 21.5 C23 20.5, 21.2 20.8, 20 22 Z" fill="#fef3c7"/>
-  <!-- Sleeping head resting -->
-  <path d="M12 14 C15 12, 20 13, 21 16.5 C19 19.5, 13.5 19.5, 11.5 17 Z" fill="#f97316"/>
-  <!-- Ears relaxed -->
-  <polygon points="12.5,14.5 11.5,10 15,12.8" fill="#ea580c"/>
-  <polygon points="16.5,13 18,9 19.8,13.5" fill="#ea580c"/>
-  <!-- Cream cheek -->
-  <path d="M15 16.5 C17.5 16, 20 16.5, 20.5 18 C18.5 19.2, 16 19, 15 16.5 Z" fill="#fef3c7"/>
-  <!-- Closed sleeping eyes -->
-  <path d="M13.5 16 Q14.8 17 16 16" stroke="#1e293b" stroke-width="1.1" fill="none" stroke-linecap="round"/>
-  <path d="M17.2 15.8 Q18.4 16.8 19.5 15.8" stroke="#1e293b" stroke-width="1.1" fill="none" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- Okami-v4 style geometric Kitsune: Sleeping (Idle) -->
+  <!-- Curled geometric body & wrapped tail -->
+  <path d="M9 33 C9 21, 19 18, 30 20 C37 21, 40 28, 37 34 C33 39, 13 39, 9 33 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.6" stroke-linejoin="miter"/>
+  <!-- Sharp wrapped tail tip -->
+  <path d="M27 36 L38 33 L33 29 L24 33" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.3" stroke-linejoin="miter"/>
+  <!-- Geometric Kitsune head resting (Okami emblem silhouette) -->
+  <path d="M13 25 L14 14 L20 20 L27 14 L28 24 L24 31 L17 31 Z" fill="#0b0e14" stroke="#f8fafc" stroke-width="2.5" stroke-linejoin="miter"/>
+  <!-- Crimson seal on forehead -->
+  <circle cx="20.5" cy="21.5" r="3.4" fill="none" stroke="#e63946" stroke-width="2"/>
+  <!-- Calm closed Okami eyes -->
+  <path d="M15.5 26.2 L19 27.2" stroke="#f8fafc" stroke-width="2" stroke-linecap="round"/>
+  <path d="M22.5 27.2 L26 26.2" stroke="#f8fafc" stroke-width="2" stroke-linecap="round"/>
   <!-- Nose -->
-  <circle cx="20.6" cy="17.8" r="1" fill="#1e293b"/>
-  <!-- Tiny Zzz -->
-  <path d="M22 8 H25 L22 11 H25" stroke="#94a3b8" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M26 5 H28.5 L26 7.5 H28.5" stroke="#94a3b8" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="19.5,29.5 22,29.5 20.75,31.2" fill="#f8fafc"/>
+  <!-- Minimalist Zzz -->
+  <path d="M33 11 H37 L33 15 H37" fill="none" stroke="#e63946" stroke-width="1.8" stroke-linecap="square"/>
+  <path d="M39 7 H42 L39 10 H42" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="square"/>
 </svg>
