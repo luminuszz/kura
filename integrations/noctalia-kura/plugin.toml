@@ -1,11 +1,11 @@
 id = "daviribeiro/kura"
 name = "Kura Sync"
-version = "0.1.0"
-plugin_api = 26
+version = "0.2.0"
+plugin_api = 43
 author = "daviribeiro"
 license = "MIT"
 icon = "cloud-upload"
-description = "Monitor and control Kura R2/S3 encrypted file sync"
+description = "Monitor and control Kura R2/S3 encrypted file sync with animated fox widget and mini UI"
 tags = ["sync", "backup", "cloud"]
 
 [[setting]]
@@ -20,8 +20,20 @@ key = "poll_interval"
 type = "int"
 label_key = "settings.poll_interval.label"
 description_key = "settings.poll_interval.description"
-default = 2000
+default = 1500
+
+[[service]]
+id = "service"
+entry = "service.luau"
 
 [[widget]]
 id = "kura"
 entry = "widget.luau"
+
+[[panel]]
+id = "manager"
+entry = "panel.luau"
+width = 440
+height = 540
+placement = "attached"
+position = "auto"

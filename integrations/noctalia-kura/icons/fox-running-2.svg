@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Running Fox Frame 2 (tucked stride) -->
+  <!-- Tail raised -->
+  <path d="M3 12 C6 10, 10 12, 12 16 C8.5 17, 4.5 15.5, 3 12 Z" fill="#f97316"/>
+  <path d="M3 12 C4.5 11, 6 11.4, 6.8 12.4 C5.4 13.4, 4 13.2, 3 12 Z" fill="#fef3c7"/>
+  <!-- Back leg tucked -->
+  <path d="M12 18.5 L14 25 L16 24.5 L14.5 18.5 Z" fill="#ea580c"/>
+  <!-- Front leg tucked -->
+  <path d="M20 18.5 L18 24.5 L20 25.5 L22 18.5 Z" fill="#ea580c"/>
+  <!-- Body slightly arched -->
+  <ellipse cx="16.5" cy="16.2" rx="6.2" ry="3.8" transform="rotate(4 16.5 16.2)" fill="#f97316"/>
+  <!-- Chest highlight -->
+  <path d="M20 14.8 C22 15.5, 22.8 17, 21.3 18.4 C19.5 18.8, 18.8 17.2, 20 14.8 Z" fill="#fef3c7"/>
+  <!-- Head -->
+  <path d="M20 11.5 L25 10.5 L29 14 L24 16.5 L20 15 Z" fill="#f97316"/>
+  <!-- Ears -->
+  <polygon points="21,11.5 22,6.5 24.5,10.5" fill="#ea580c"/>
+  <polygon points="23.5,11 25,7 26.5,11" fill="#f97316"/>
+  <!-- Cheek & snout -->
+  <path d="M24 14 L29 14 L25 16.5 L22 15.5 Z" fill="#fef3c7"/>
+  <!-- Nose & eye -->
+  <circle cx="29" cy="14" r="1.1" fill="#1e293b"/>
+  <circle cx="24.5" cy="12.8" r="0.9" fill="#1e293b"/>
+</svg>

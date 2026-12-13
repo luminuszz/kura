@@ -1,16 +1,8 @@
 --!nonstrict
--- Kura Sync Bar Widget for Noctalia v5.6+
+-- Kura Sync Bar Widget for Noctalia v5.6+ (plugin_api = 43)
 
-local currentState = "offline"
-local isPaused = false
-
-local function getApiUrl()
-  local url = noctalia.getConfig("api_url")
-  if type(url) == "string" and url ~= "" then
-    return url
-  end
-  return "http://127.0.0.1:4731"
-end
+local isSyncing = false
+local animFrame = 1
 
 local function formatBytes(bytes)
   local b = tonumber(bytes) or 0
@@ -27,109 +19,91 @@ local function formatBytes(bytes)
   return string.format("%.1f %s", b, units[idx])
 end
 
-local function applyOffline()
-  currentState = "offline"
-  isPaused = false
-  barWidget.setGlyph("cloud-off")
-  barWidget.setGlyphColor("on_surface_variant")
-  barWidget.setText("Off")
-  barWidget.setColor("on_surface_variant")
-  barWidget.setTooltip("Kura: Daemon offline\nRun: kura service start")
+local function runningIcon(frame)
+  if frame == 1 then
+    return "icons/fox-running-1.svg"
+  end
+  return "icons/fox-running-2.svg"
 end
 
-local function queryStatus()
-  local apiUrl = getApiUrl()
-  noctalia.http({
-    url = apiUrl .. "/v1/status",
-    method = "GET",
-    headers = { ["Accept"] = "application/json" }
-  }, function(resp)
-    if not resp or not resp.ok or resp.status ~= 200 or not resp.body or resp.body == "" then
-      applyOffline()
-      return
-    end
+local function applyStatus(status)
+  if type(status) ~= "table" or not status.online then
+    isSyncing = false
+    animFrame = 1
+    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setText("Off")
+    barWidget.setColor("on_surface_variant")
+    barWidget.setTooltip("Kura Sync: Offline\nDaemon offline — run: kura service start\nLeft-click: Open Kura mini UI | Right-click: Sync now")
+    return
+  end
 
-    local ok, data = pcall(function()
-      return noctalia.json.decode(resp.body)
-    end)
-    if not ok or type(data) ~= "table" then
-      applyOffline()
-      return
-    end
+  local state = tostring(status.state or "idle")
+  local isPaused = (status.paused == true) or (state == "paused")
+  local active = tonumber(status.active_uploads) or 0
+  local retries = tonumber(status.queued_retries) or 0
+  local errors = tonumber(status.error_count) or 0
+  local files = tonumber(status.total_files) or 0
+  local bytes = tonumber(status.total_bytes) or 0
 
-    currentState = data.state or "idle"
-    isPaused = if data.paused then true else false
-    local active = tonumber(data.active_uploads) or 0
-    local retries = tonumber(data.queued_retries) or 0
-    local errors = tonumber(data.error_count) or 0
-    local files = tonumber(data.total_files) or 0
-    local bytes = tonumber(data.total_bytes) or 0
+  local stateLabel
+  if state == "syncing" or active > 0 then
+    isSyncing = true
+    barWidget.setImage(runningIcon(animFrame))
+    barWidget.setText(tostring(active))
+    barWidget.setColor("primary")
+    stateLabel = "Running (syncing)"
+  elseif isPaused then
+    isSyncing = false
+    animFrame = 1
+    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setText("Paused")
+    barWidget.setColor("tertiary")
+    stateLabel = "Sleeping (paused)"
+  elseif errors > 0 or retries > 0 then
+    isSyncing = false
+    animFrame = 1
+    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setText("!" .. tostring(errors > 0 and errors or retries))
+    barWidget.setColor("error")
+    stateLabel = string.format("Alert (%s)", state)
+  else
+    isSyncing = false
+    animFrame = 1
+    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setText("")
+    barWidget.setColor("on_surface")
+    stateLabel = "Sleeping (idle)"
+  end
 
-    if errors > 0 or retries > 0 then
-      barWidget.setGlyph("alert-triangle")
-      barWidget.setGlyphColor("error")
-      barWidget.setColor("error")
-      barWidget.setText(string.format("!%d", errors > 0 and errors or retries))
-    elseif isPaused or currentState == "paused" then
-      barWidget.setGlyph("player-pause")
-      barWidget.setGlyphColor("tertiary")
-      barWidget.setColor("tertiary")
-      barWidget.setText("Paused")
-    elseif currentState == "syncing" or active > 0 then
-      barWidget.setGlyph("cloud-upload")
-      barWidget.setGlyphColor("primary")
-      barWidget.setColor("primary")
-      barWidget.setText(string.format("%d", active))
-    else
-      barWidget.setGlyph("cloud-check")
-      barWidget.setGlyphColor("on_surface")
-      barWidget.setColor("on_surface")
-      barWidget.setText("")
-    end
-
-    local tooltip = string.format(
-      "Kura Sync: %s\nFiles: %d (%s)\nActive uploads: %d | Retries: %d\nLeft-click: Sync now | Right-click: Pause/Resume",
-      string.upper(currentState),
-      files,
-      formatBytes(bytes),
-      active,
-      retries
-    )
-    barWidget.setTooltip(tooltip)
-  end)
+  local tooltip = string.format(
+    "Kura Sync: %s\nFiles: %d (%s)\nActive uploads: %d | Retries: %d | Errors: %d\nLeft-click: Open Kura mini UI | Right-click: Sync now",
+    stateLabel,
+    files,
+    formatBytes(bytes),
+    active,
+    retries,
+    errors
+  )
+  barWidget.setTooltip(tooltip)
 end
 
 function update()
-  queryStatus()
+  if isSyncing then
+    animFrame = if animFrame == 1 then 2 else 1
+    barWidget.setImage(runningIcon(animFrame))
+  end
 end
 
 function onClick()
-  if currentState == "offline" then return end
-  barWidget.setText("...")
-  noctalia.http({
-    url = getApiUrl() .. "/v1/sync",
-    method = "POST"
-  }, function()
-    queryStatus()
-  end)
+  noctalia.togglePanel("daviribeiro/kura:manager")
 end
 
 function onRightClick()
-  if currentState == "offline" then return end
-  local endpoint = isPaused and "/v1/resume" or "/v1/pause"
-  noctalia.http({
-    url = getApiUrl() .. endpoint,
-    method = "POST"
-  }, function()
-    queryStatus()
-  end)
+  noctalia.state.set("kura.command", { action = "sync", ts = os.time() })
 end
 
-barWidget.setGlyph("cloud-upload")
-barWidget.setText("...")
-barWidget.setTooltip("Kura Sync: Connecting...")
-
-local interval = tonumber(noctalia.getConfig("poll_interval")) or 2000
-if interval < 500 then interval = 500 end
-noctalia.setUpdateInterval(interval)
-queryStatus()
+noctalia.setUpdateInterval(350)
+noctalia.state.watch("kura.status", function(value)
+  applyStatus(value)
+end)
+applyStatus(noctalia.state.get("kura.status"))
