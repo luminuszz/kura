@@ -1,5 +1,15 @@
 --!nonstrict
--- Kura Sync Bar Widget for Noctalia v5.6+ (3D-rigged Kitsune + Mini UI)
+-- Kura Sync Bar Widget for Noctalia v5.6+ (Pictographic Font Kitsune + Mini UI)
+
+local foxFont = noctalia.loadFont("fonts/kura-fox.ttf")
+if foxFont then
+  barWidget.setFont(foxFont, "pictographic")
+end
+
+local GLYPH_SLEEPING = "a"
+local GLYPH_HOWL_1   = "b"
+local GLYPH_HOWL_2   = "c"
+local GLYPH_OFFLINE  = "d"
 
 local status = noctalia.state.get("kura.status") or {
   online = false,
@@ -46,8 +56,7 @@ local function render()
   local bytes = tonumber(status and status.total_bytes) or 0
 
   if not online then
-    barWidget.setImage("icons/fox-offline.png")
-    barWidget.setText("Off")
+    barWidget.setText(GLYPH_OFFLINE)
     barWidget.setColor("on_surface_variant")
     barWidget.setTooltip("Kura Sync: Offline\nLeft-click: Open Kura mini UI\nRun: kura service start")
     return
@@ -55,24 +64,19 @@ local function render()
 
   local stateLabel = "Sleeping (idle)"
   if errors > 0 or retries > 0 then
-    barWidget.setImage("icons/fox-offline.png")
-    barWidget.setText("!" .. tostring(errors > 0 and errors or retries))
+    barWidget.setText(GLYPH_OFFLINE)
     barWidget.setColor("error")
     stateLabel = "Error / Retry"
   elseif paused then
-    barWidget.setImage("icons/fox-sleeping.png", 34)
-    barWidget.setText("Paused")
+    barWidget.setText(GLYPH_SLEEPING)
     barWidget.setColor("tertiary")
     stateLabel = "Paused"
   elseif isSyncing() then
-    local iconPath = animFrame == 1 and "icons/fox-running-1.png" or "icons/fox-running-2.png"
-    barWidget.setImage(iconPath)
-    barWidget.setText(tostring(active))
+    barWidget.setText(animFrame == 1 and GLYPH_HOWL_1 or GLYPH_HOWL_2)
     barWidget.setColor("primary")
     stateLabel = "Howling (syncing)"
   else
-    barWidget.setImage("icons/fox-sleeping.png", 34)
-    barWidget.setText("")
+    barWidget.setText(GLYPH_SLEEPING)
     barWidget.setColor("on_surface")
     stateLabel = "Sleeping (idle)"
   end
