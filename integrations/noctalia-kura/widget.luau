@@ -1,5 +1,5 @@
 --!nonstrict
--- Kura Sync Bar Widget for Noctalia v5.6+ (Okami-style Kitsune + Mini UI)
+-- Kura Sync Bar Widget for Noctalia v5.6+ (3D-rigged Kitsune + Mini UI)
 
 local status = noctalia.state.get("kura.status") or {
   online = false,
@@ -45,59 +45,46 @@ local function render()
   local files = tonumber(status and status.total_files) or 0
   local bytes = tonumber(status and status.total_bytes) or 0
 
-  local iconPath = "icons/fox-sleeping.svg"
-  local labelText = ""
-  local labelColor = "on_surface"
-  local stateLabel = "Sleeping (idle)"
-
   if not online then
-    iconPath = "icons/fox-offline.svg"
-    labelText = "Off"
-    labelColor = "on_surface_variant"
-    stateLabel = "Offline"
-  elseif errors > 0 or retries > 0 then
-    iconPath = "icons/fox-offline.svg"
-    labelText = "!" .. tostring(errors > 0 and errors or retries)
-    labelColor = "error"
+    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setText("Off")
+    barWidget.setColor("on_surface_variant")
+    barWidget.setTooltip("Kura Sync: Offline\nLeft-click: Open Kura mini UI\nRun: kura service start")
+    return
+  end
+
+  local stateLabel = "Sleeping (idle)"
+  if errors > 0 or retries > 0 then
+    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setText("!" .. tostring(errors > 0 and errors or retries))
+    barWidget.setColor("error")
     stateLabel = "Error / Retry"
   elseif paused then
-    iconPath = "icons/fox-sleeping.svg"
-    labelText = "Paused"
-    labelColor = "tertiary"
+    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setText("Paused")
+    barWidget.setColor("tertiary")
     stateLabel = "Paused"
   elseif isSyncing() then
-    iconPath = animFrame == 1 and "icons/fox-running-1.svg" or "icons/fox-running-2.svg"
-    labelText = tostring(active)
-    labelColor = "primary"
+    local iconPath = animFrame == 1 and "icons/fox-running-1.svg" or "icons/fox-running-2.svg"
+    barWidget.setImage(iconPath)
+    barWidget.setText(tostring(active))
+    barWidget.setColor("primary")
     stateLabel = "Howling (syncing)"
   else
-    iconPath = "icons/fox-sleeping.svg"
-    labelText = ""
-    labelColor = "on_surface"
+    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setText("")
+    barWidget.setColor("on_surface")
     stateLabel = "Sleeping (idle)"
   end
 
-  local children = {
-    ui.image({ path = iconPath, width = 28, height = 28 }),
-  }
-  if labelText ~= "" then
-    table.insert(children, ui.label({ text = labelText, color = labelColor, fontWeight = "bold", fontSize = 12 }))
-  end
-
-  barWidget.render(ui.row({ align = "center", gap = 5 }, children))
-
-  if not online then
-    barWidget.setTooltip("Kura Sync: Offline\nLeft-click: Open Kura mini UI\nRun: kura service start")
-  else
-    barWidget.setTooltip(string.format(
-      "Kura Sync: %s\nFiles: %d (%s)\nActive uploads: %d | Retries: %d\nLeft-click: Open Kura mini UI | Right-click: Sync now",
-      stateLabel,
-      files,
-      formatBytes(bytes),
-      active,
-      retries
-    ))
-  end
+  barWidget.setTooltip(string.format(
+    "Kura Sync: %s\nFiles: %d (%s)\nActive uploads: %d | Retries: %d\nLeft-click: Open Kura mini UI | Right-click: Sync now",
+    stateLabel,
+    files,
+    formatBytes(bytes),
+    active,
+    retries
+  ))
 end
 
 function update()
@@ -122,5 +109,6 @@ noctalia.state.watch("kura.status", function(value)
   end
 end)
 
+barWidget.setVisible(true)
 noctalia.setUpdateInterval(350)
 render()
