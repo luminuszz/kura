@@ -46,7 +46,7 @@ local function render()
   local bytes = tonumber(status and status.total_bytes) or 0
 
   if not online then
-    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setImage("icons/fox-offline.png")
     barWidget.setText("Off")
     barWidget.setColor("on_surface_variant")
     barWidget.setTooltip("Kura Sync: Offline\nLeft-click: Open Kura mini UI\nRun: kura service start")
@@ -55,23 +55,23 @@ local function render()
 
   local stateLabel = "Sleeping (idle)"
   if errors > 0 or retries > 0 then
-    barWidget.setImage("icons/fox-offline.svg")
+    barWidget.setImage("icons/fox-offline.png")
     barWidget.setText("!" .. tostring(errors > 0 and errors or retries))
     barWidget.setColor("error")
     stateLabel = "Error / Retry"
   elseif paused then
-    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setImage("icons/fox-sleeping.png")
     barWidget.setText("Paused")
     barWidget.setColor("tertiary")
     stateLabel = "Paused"
   elseif isSyncing() then
-    local iconPath = animFrame == 1 and "icons/fox-running-1.svg" or "icons/fox-running-2.svg"
+    local iconPath = animFrame == 1 and "icons/fox-running-1.png" or "icons/fox-running-2.png"
     barWidget.setImage(iconPath)
     barWidget.setText(tostring(active))
     barWidget.setColor("primary")
     stateLabel = "Howling (syncing)"
   else
-    barWidget.setImage("icons/fox-sleeping.svg")
+    barWidget.setImage("icons/fox-sleeping.png")
     barWidget.setText("")
     barWidget.setColor("on_surface")
     stateLabel = "Sleeping (idle)"
