@@ -60,7 +60,7 @@ local function render()
     barWidget.setColor("error")
     stateLabel = "Error / Retry"
   elseif paused then
-    barWidget.setImage("icons/fox-sleeping.png")
+    barWidget.setImage("icons/fox-sleeping.png", 34)
     barWidget.setText("Paused")
     barWidget.setColor("tertiary")
     stateLabel = "Paused"
@@ -71,7 +71,7 @@ local function render()
     barWidget.setColor("primary")
     stateLabel = "Howling (syncing)"
   else
-    barWidget.setImage("icons/fox-sleeping.png")
+    barWidget.setImage("icons/fox-sleeping.png", 34)
     barWidget.setText("")
     barWidget.setColor("on_surface")
     stateLabel = "Sleeping (idle)"
