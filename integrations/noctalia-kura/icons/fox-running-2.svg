@@ -1,14 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 42" width="128" height="96">
-  <!-- Pure White Line-Art Howling Fox Frame 2 -->
-  <g fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 46" width="128" height="105">
+  <!-- High-craft Howling Fox Frame 2 (bone-shifted S-curve) -->
+  <polygon points="24,10.8 25.6,15.3 28,13.8" fill="#ffffff"/>
+  <path d="M33.2 20 C34.5 23.5, 34.8 27, 34 30.3 L30.2 28.7 L31.8 26 L29.2 24 L31.5 22 Z" fill="#ffffff"/>
+  <!-- Solid white fluffy tail tip (lifted) -->
+  <path d="M12.5 11.5 C9 14.5, 8 19.5, 10 23 L13.2 21 L12.5 18.2 L15.2 17 Z" fill="#ffffff"/>
+  <circle cx="44" cy="10" r="1.4" fill="#ffffff"/>
+
+  <g fill="none" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
     <!-- Flowing S-curved tail (wave B - lifted) -->
-    <path d="M20 34 C11 29, 7 19, 13 9 C17 15, 16 24, 20 31"/>
-    <path d="M18 36 C11 35, 7 29, 10 23 C12 27, 14 32, 19 35" stroke-width="1.6"/>
-    <!-- Curved spine, legs & howling head -->
-    <path d="M20 38 C19.5 29, 22.5 20.5, 26.5 15.5 L24 5.5 L29 10.5 L32 4.5 L34 11 L43.5 6.5 C41 10.5, 38.5 13.5, 34 16 C33 22, 35 30, 35 38 L30 38 L29 30 L25 38 Z"/>
-    <!-- Closed howling eye curve -->
-    <path d="M31.8 11.5 Q33.8 10.5 35.3 11.5" stroke-width="1.6"/>
+    <path d="M20.5 37.5 C12 33, 7 22.5, 12.5 11.5 C16.5 17.5, 16 26.5, 20.5 33.5"/>
+    <!-- Curved spine, haunch, paws & howling head tilted higher -->
+    <path d="M20.5 41 C19 32, 22 22.5, 26.5 17 L23 7.8 L28.5 12.2 L31.5 6.2 L33.5 12.8 L44 10 C41 14, 38 16.8, 33.5 19 C32.5 25.5, 35.5 33.5, 35.5 41 L30.5 41 L29.2 32.5 L25.2 41 Z"/>
+    <path d="M31.2 16.2 Q33.4 15 35 16" stroke-width="1.5"/>
     <!-- Expanded howl wave -->
-    <path d="M47 5 Q51.5 8.5 49.5 13.5" stroke-width="1.7"/>
+    <path d="M47.5 8 Q52 11.5 50 16.8" stroke-width="1.6"/>
   </g>
 </svg>
