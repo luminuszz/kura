@@ -448,6 +448,13 @@ defaults:
   exclude_files:
     - ".DS_Store"
     - "Thumbs.db"
+    - "**/*.part"
+    - "**/*.part-Frag*"
+    - "**/*.ytdl"
+    - "**/*.crdownload"
+    - "**/*.download"
+    - "**/*.partial"
+    - "**/*.filepart"
 
 targets:
   - name: "backup"

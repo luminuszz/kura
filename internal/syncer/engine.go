@@ -68,8 +68,9 @@ type Engine struct {
 	statuses     map[string]TargetStatus
 	active       map[string]ActiveTransfer
 
-	fileMu   sync.Mutex
-	inFlight map[string]chan struct{}
+	fileMu     sync.Mutex
+	inFlight   map[string]chan struct{}
+	uploadSems map[string]chan struct{}
 }
 
 // New constructs an Engine for the given configuration, state store, event bus, and target runtimes.
@@ -95,6 +96,7 @@ func New(cfg *config.Config, st state.Store, bus *events.Bus, targets map[string
 	sort.Strings(extra)
 	order = append(order, extra...)
 
+	uploadSems := make(map[string]chan struct{}, len(targets))
 	for _, name := range order {
 		rt := targets[name]
 		statuses[name] = TargetStatus{
@@ -103,6 +105,11 @@ func New(cfg *config.Config, st state.Store, bus *events.Bus, targets map[string
 			Bucket:    rt.Config.Bucket,
 			State:     "idle",
 		}
+		conc := rt.Config.MaxConcurrency
+		if conc < 1 {
+			conc = 4
+		}
+		uploadSems[name] = make(chan struct{}, conc)
 	}
 
 	return &Engine{
@@ -114,6 +121,7 @@ func New(cfg *config.Config, st state.Store, bus *events.Bus, targets map[string
 		statuses:     statuses,
 		active:       make(map[string]ActiveTransfer),
 		inFlight:     make(map[string]chan struct{}),
+		uploadSems:   uploadSems,
 	}
 }
 
@@ -487,20 +495,75 @@ func (e *Engine) ActiveTransfers() []ActiveTransfer {
 	return out
 }
 
+func (e *Engine) acquireUploadSlot(ctx context.Context, target string) (func(), error) {
+	sem, ok := e.uploadSems[target]
+	if !ok {
+		return func() {}, nil
+	}
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntime, f localFile, priorAttempts int) error {
+	releaseSlot, err := e.acquireUploadSlot(ctx, target)
+	if err != nil {
+		return err
+	}
+	defer releaseSlot()
+
 	unlock, err := e.lockFile(ctx, target, f.relPath)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
+	preInfo, statErr := os.Lstat(f.absPath)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			_ = e.state.DeleteRetry(ctx, target, f.relPath)
+			return nil
+		}
+		return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, statErr)
+	}
+	if !preInfo.Mode().IsRegular() {
+		_ = e.state.DeleteRetry(ctx, target, f.relPath)
+		return nil
+	}
+	if preInfo.Size() != f.size || preInfo.ModTime().UnixNano() != f.mtimeNS {
+		f.size = preInfo.Size()
+		f.mtimeNS = preInfo.ModTime().UnixNano()
+		f.sha256 = ""
+	}
+
 	sha := f.sha256
 	if sha == "" {
 		var err error
 		sha, _, err = crypto.HashFileSHA256(f.absPath)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				_ = e.state.DeleteRetry(ctx, target, f.relPath)
+				return nil
+			}
 			return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, err)
 		}
+	}
+
+	// Stability check: if the file disappeared or is still being actively written,
+	// skip uploading a partial/corrupt snapshot; subsequent watcher events will sync it once settled.
+	postHashInfo, statErr := os.Lstat(f.absPath)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			_ = e.state.DeleteRetry(ctx, target, f.relPath)
+			return nil
+		}
+		return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, statErr)
+	}
+	if postHashInfo.Size() != f.size || postHashInfo.ModTime().UnixNano() != f.mtimeNS {
+		return nil
 	}
 
 	remoteKey := buildRemoteKey(rt.Config.Prefix, f.relPath)
@@ -599,6 +662,10 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 	} else {
 		src, openErr := os.Open(f.absPath)
 		if openErr != nil {
+			if errors.Is(openErr, os.ErrNotExist) {
+				_ = e.state.DeleteRetry(ctx, target, f.relPath)
+				return nil
+			}
 			return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, openErr)
 		}
 		putErr = rt.Store.PutObject(ctx, s3client.PutInput{
@@ -614,7 +681,19 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 	}
 
 	if putErr != nil {
+		if errors.Is(putErr, os.ErrNotExist) {
+			_ = e.state.DeleteRetry(ctx, target, f.relPath)
+			return nil
+		}
 		return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, putErr)
+	}
+
+	// Post-upload stability check: if the file changed while uploading, do not record
+	// the stale snapshot as synced so the final complete file will be uploaded next.
+	if postUploadInfo, err := os.Lstat(f.absPath); err == nil {
+		if postUploadInfo.Size() != f.size || postUploadInfo.ModTime().UnixNano() != f.mtimeNS {
+			return nil
+		}
 	}
 
 	if err := e.state.UpsertFile(ctx, state.FileRecord{
@@ -738,6 +817,9 @@ func (e *Engine) isUnchanged(ctx context.Context, target string, rt *TargetRunti
 	}
 	sha, _, err := crypto.HashFileSHA256(f.absPath)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
 		return false, err
 	}
 	if sha == rec.SHA256 {

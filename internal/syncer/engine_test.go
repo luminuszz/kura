@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -822,5 +823,147 @@ func TestPerFileSerialization_AndActivityStatus(t *testing.T) {
 	}
 	if acts[0].Status != "completed" {
 		t.Fatalf("expected activity status 'completed', got %q", acts[0].Status)
+	}
+}
+
+func TestUploadFile_VanishingFileDoesNotEnqueueRetry(t *testing.T) {
+	dir := t.TempDir()
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("state.Open: %v", err)
+	}
+	defer st.Close()
+
+	store := newMockStore()
+	tc := config.TargetConfig{
+		Name:           "docs",
+		LocalPath:      dir,
+		Bucket:         "b",
+		MaxConcurrency: 2,
+	}
+	eng := New(&config.Config{Targets: []config.TargetConfig{tc}}, st, events.NewBus(), map[string]*TargetRuntime{
+		"docs": {Config: tc, Store: store},
+	})
+
+	// Pre-seed a stale retry row and call uploadFile on a missing file (simulating a vanished .part fragment).
+	missingPath := filepath.Join(dir, "video.mp4.part-Frag1")
+	_ = st.EnqueueRetry(context.Background(), "docs", "video.mp4.part-Frag1", "upload", "old", time.Second)
+
+	err = eng.uploadFile(context.Background(), "docs", eng.targets["docs"], localFile{
+		absPath: missingPath,
+		relPath: "video.mp4.part-Frag1",
+		size:    100,
+	}, 0)
+	if err != nil {
+		t.Fatalf("expected nil error for vanished file, got %v", err)
+	}
+	retries, err := st.ListRetries(context.Background())
+	if err != nil {
+		t.Fatalf("ListRetries: %v", err)
+	}
+	if len(retries) != 0 {
+		t.Fatalf("expected stale retry to be deleted, got %+v", retries)
+	}
+}
+
+func TestHandleFileEvent_RespectsMaxConcurrencySemaphore(t *testing.T) {
+	dir := t.TempDir()
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("state.Open: %v", err)
+	}
+	defer st.Close()
+
+	var paths []string
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(dir, fmt.Sprintf("f%d.txt", i))
+		if err := os.WriteFile(p, []byte("hello"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		paths = append(paths, p)
+	}
+
+	store := newMockStore()
+	var mu sync.Mutex
+	cur, maxCur := 0, 0
+	store.putHook = func(in s3client.PutInput) {
+		mu.Lock()
+		cur++
+		if cur > maxCur {
+			maxCur = cur
+		}
+		mu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+		mu.Lock()
+		cur--
+		mu.Unlock()
+	}
+
+	tc := config.TargetConfig{
+		Name:           "docs",
+		LocalPath:      dir,
+		Bucket:         "b",
+		MaxConcurrency: 2,
+	}
+	eng := New(&config.Config{Targets: []config.TargetConfig{tc}}, st, events.NewBus(), map[string]*TargetRuntime{
+		"docs": {Config: tc, Store: store},
+	})
+
+	var wg sync.WaitGroup
+	for _, p := range paths {
+		p := p
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := eng.HandleFileEvent(context.Background(), "docs", p, false); err != nil {
+				t.Errorf("HandleFileEvent(%s): %v", p, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if maxCur > 2 {
+		t.Fatalf("expected max concurrent HandleFileEvent uploads <= 2, got %d", maxCur)
+	}
+}
+
+func TestUploadFile_ModifiedMidUploadDoesNotRecordStaleState(t *testing.T) {
+	dir := t.TempDir()
+	fPath := filepath.Join(dir, "video.mp4")
+	if err := os.WriteFile(fPath, []byte("chunk1"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	st, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("state.Open: %v", err)
+	}
+	defer st.Close()
+
+	store := newMockStore()
+	store.putHook = func(in s3client.PutInput) {
+		// Simulate downloader appending more bytes while upload is in progress.
+		_ = os.WriteFile(fPath, []byte("chunk1+chunk2-complete"), 0o644)
+	}
+
+	tc := config.TargetConfig{
+		Name:           "docs",
+		LocalPath:      dir,
+		Bucket:         "b",
+		MaxConcurrency: 2,
+	}
+	eng := New(&config.Config{Targets: []config.TargetConfig{tc}}, st, events.NewBus(), map[string]*TargetRuntime{
+		"docs": {Config: tc, Store: store},
+	})
+
+	if err := eng.HandleFileEvent(context.Background(), "docs", fPath, false); err != nil {
+		t.Fatalf("HandleFileEvent: %v", err)
+	}
+	rec, err := st.GetFile(context.Background(), "docs", "video.mp4")
+	if err != nil {
+		t.Fatalf("GetFile: %v", err)
+	}
+	if rec != nil {
+		t.Fatalf("expected stale mid-write upload NOT to be recorded in state.db, got %+v", rec)
 	}
 }
