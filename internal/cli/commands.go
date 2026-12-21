@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -565,4 +566,172 @@ func resolveTargetConfig(cfg *config.Config, name string) (config.TargetConfig, 
 		}
 	}
 	return config.TargetConfig{}, fmt.Errorf("target %q not found in config", name)
+}
+
+func newLsCmd(opts *rootOptions) *cobra.Command {
+	var (
+		targetName string
+		prefix     string
+	)
+	cmd := &cobra.Command{
+		Use:   "ls",
+		Short: "List remote objects stored in S3/R2 for a target",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(opts.configPath)
+			if err != nil {
+				return err
+			}
+			tc, err := resolveTargetConfig(cfg, targetName)
+			if err != nil {
+				return err
+			}
+			store, err := s3client.NewS3Store(cmd.Context(), tc)
+			if err != nil {
+				return err
+			}
+			fullPrefix := strings.TrimPrefix(strings.TrimSuffix(tc.Prefix, "/")+"/"+strings.TrimPrefix(prefix, "/"), "/")
+			if tc.Prefix == "" && prefix == "" {
+				fullPrefix = ""
+			}
+			objs, err := store.ListObjects(cmd.Context(), fullPrefix)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			var total int64
+			for _, obj := range objs {
+				total += obj.Size
+				fmt.Fprintf(out, "%10d  %s  %s\n", obj.Size, obj.LastModified.UTC().Format("2006-01-02 15:04"), obj.Key)
+			}
+			fmt.Fprintf(out, "Total: %d object(s), %d bytes\n", len(objs), total)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&targetName, "target", "", "target name (defaults to sole target if only 1 configured)")
+	cmd.Flags().StringVar(&prefix, "prefix", "", "optional relative prefix filter")
+	return cmd
+}
+
+func newVerifyCmd(opts *rootOptions) *cobra.Command {
+	var targetName string
+	cmd := &cobra.Command{
+		Use:   "verify",
+		Short: "Audit local state.db against remote S3/R2 objects and local disk",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(opts.configPath)
+			if err != nil {
+				return err
+			}
+			tc, err := resolveTargetConfig(cfg, targetName)
+			if err != nil {
+				return err
+			}
+			st, err := state.Open(cfg.StateDB)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			store, err := s3client.NewS3Store(cmd.Context(), tc)
+			if err != nil {
+				return err
+			}
+			res, err := syncer.Verify(cmd.Context(), syncer.VerifyOptions{
+				Target: tc,
+				Store:  store,
+				State:  st,
+			})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Verify summary (target=%s):\n", tc.Name)
+			fmt.Fprintf(out, "  Synced OK:      %d\n", res.SyncedOK)
+			fmt.Fprintf(out, "  Missing remote: %d\n", len(res.MissingRemote))
+			fmt.Fprintf(out, "  Orphan remote:  %d\n", len(res.OrphanRemote))
+			fmt.Fprintf(out, "  Missing local:  %d\n", len(res.MissingLocal))
+			for _, p := range res.MissingRemote {
+				fmt.Fprintf(out, "  [missing-remote] %s\n", p)
+			}
+			for _, p := range res.OrphanRemote {
+				fmt.Fprintf(out, "  [orphan-remote]  %s\n", p)
+			}
+			for _, p := range res.MissingLocal {
+				fmt.Fprintf(out, "  [missing-local]  %s\n", p)
+			}
+			if len(res.MissingRemote) > 0 {
+				return fmt.Errorf("verify found %d file(s) missing on remote storage", len(res.MissingRemote))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&targetName, "target", "", "target name (defaults to sole target if only 1 configured)")
+	return cmd
+}
+
+func newPruneCmd(opts *rootOptions) *cobra.Command {
+	var (
+		targetName string
+		dryRun     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Find or delete remote orphan objects no longer present locally",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(opts.configPath)
+			if err != nil {
+				return err
+			}
+			tc, err := resolveTargetConfig(cfg, targetName)
+			if err != nil {
+				return err
+			}
+			st, err := state.Open(cfg.StateDB)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			store, err := s3client.NewS3Store(cmd.Context(), tc)
+			if err != nil {
+				return err
+			}
+			matcher, err := compileFilter(tc)
+			if err != nil {
+				return err
+			}
+			res, err := syncer.Prune(cmd.Context(), syncer.PruneOptions{
+				Target:  tc,
+				Store:   store,
+				State:   st,
+				Matcher: matcher,
+				DryRun:  dryRun,
+			})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			for _, item := range res.Orphans {
+				action := "deleted"
+				if dryRun {
+					action = "would-delete"
+				}
+				fmt.Fprintf(out, "  [%s] %s (%d bytes)\n", action, item.Key, item.Size)
+			}
+			fmt.Fprintf(out, "Prune summary (target=%s, dry-run=%v):\n", tc.Name, dryRun)
+			fmt.Fprintf(out, "  Orphans:    %d (%d bytes)\n", len(res.Orphans), res.TotalBytes)
+			fmt.Fprintf(out, "  Deleted:    %d\n", res.Deleted)
+			fmt.Fprintf(out, "  Errors:     %d\n", res.Errors)
+			for _, msg := range res.ErrorMessages {
+				fmt.Fprintf(cmd.ErrOrStderr(), "  error: %s\n", msg)
+			}
+			if res.Errors > 0 {
+				return fmt.Errorf("prune completed with %d error(s)", res.Errors)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&targetName, "target", "", "target name (defaults to sole target if only 1 configured)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list orphan remote objects without deleting them")
+	return cmd
 }

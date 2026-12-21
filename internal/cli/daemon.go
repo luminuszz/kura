@@ -115,6 +115,39 @@ func runDaemon(parentCtx context.Context, cfgPath string, logger *slog.Logger) e
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		for {
+			ctrl.mu.RLock()
+			mins := ctrl.cfg.Defaults.ReconcileIntervalMinutes
+			ctrl.mu.RUnlock()
+
+			wait := time.Minute
+			if mins > 0 {
+				wait = time.Duration(mins) * time.Minute
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-daemonCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+				if mins <= 0 {
+					continue
+				}
+				eng := ctrl.currentEngine()
+				if eng.IsGlobalPaused() {
+					continue
+				}
+				logger.Info("starting periodic reconciliation")
+				if err := eng.SyncAll(daemonCtx, false); err != nil && !errors.Is(err, context.Canceled) {
+					logger.Warn("periodic reconciliation completed with errors", "error", err)
+				}
+			}
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		watchConfigAndSignals(daemonCtx, cfgPath, ctrl, logger)
 	}()
 

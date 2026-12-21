@@ -64,6 +64,12 @@ targets:
 	if cfg.Defaults.MaxFileSize != 0 {
 		t.Errorf("Defaults.MaxFileSize = %d, want 0", cfg.Defaults.MaxFileSize)
 	}
+	if cfg.Defaults.ReconcileIntervalMinutes != 30 {
+		t.Errorf("Defaults.ReconcileIntervalMinutes = %d, want 30", cfg.Defaults.ReconcileIntervalMinutes)
+	}
+	if cfg.Defaults.BandwidthLimitMbps != 0 {
+		t.Errorf("Defaults.BandwidthLimitMbps = %v, want 0", cfg.Defaults.BandwidthLimitMbps)
+	}
 	if cfg.Defaults.StorageClass != "STANDARD" {
 		t.Errorf("Defaults.StorageClass = %q, want %q", cfg.Defaults.StorageClass, "STANDARD")
 	}
@@ -87,6 +93,9 @@ targets:
 	}
 	if tgt.MultipartChunkSizeMB != 32 {
 		t.Errorf("Target.MultipartChunkSizeMB = %d, want 32", tgt.MultipartChunkSizeMB)
+	}
+	if tgt.BandwidthLimitMbps != 0 {
+		t.Errorf("Target.BandwidthLimitMbps = %v, want 0", tgt.BandwidthLimitMbps)
 	}
 	if tgt.StorageClass != "STANDARD" {
 		t.Errorf("Target.StorageClass = %q, want %q", tgt.StorageClass, "STANDARD")
@@ -523,6 +532,29 @@ func TestValidateErrors(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name: "negative reconcile_interval_minutes",
+			cfg: Config{
+				Defaults: DefaultsConfig{ReconcileIntervalMinutes: -1},
+				Targets:  []TargetConfig{baseTarget()},
+			},
+			wantOK: false,
+		},
+		{
+			name: "negative defaults bandwidth_limit_mbps",
+			cfg: Config{
+				Defaults: DefaultsConfig{BandwidthLimitMbps: -0.5},
+				Targets:  []TargetConfig{baseTarget()},
+			},
+			wantOK: false,
+		},
+		{
+			name: "negative target bandwidth_limit_mbps",
+			cfg: Config{Targets: []TargetConfig{
+				func() TargetConfig { t := baseTarget(); t.BandwidthLimitMbps = -1; return t }(),
+			}},
+			wantOK: false,
+		},
+		{
 			name: "encryption enabled with KURA_AGE_KEY_FILE",
 			cfg: Config{Targets: []TargetConfig{
 				func() TargetConfig {
@@ -591,5 +623,171 @@ func TestDefaultConfigYAML(t *testing.T) {
 	}
 	if len(cfg.Targets) == 0 {
 		t.Errorf("DefaultConfigYAML() should include at least one starter target")
+	}
+	if cfg.Defaults.ReconcileIntervalMinutes != 30 {
+		t.Errorf("DefaultConfigYAML() Defaults.ReconcileIntervalMinutes = %d, want 30", cfg.Defaults.ReconcileIntervalMinutes)
+	}
+	if cfg.Defaults.BandwidthLimitMbps != 0 {
+		t.Errorf("DefaultConfigYAML() Defaults.BandwidthLimitMbps = %v, want 0", cfg.Defaults.BandwidthLimitMbps)
+	}
+	if !strings.Contains(raw, "reconcile_interval_minutes") {
+		t.Errorf("DefaultConfigYAML() should include reconcile_interval_minutes")
+	}
+	if !strings.Contains(raw, "bandwidth_limit_mbps") {
+		t.Errorf("DefaultConfigYAML() should include bandwidth_limit_mbps")
+	}
+}
+
+func TestReconcileIntervalExplicitZeroVsOmittedVsCustom(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want int
+	}{
+		{
+			name: "omitted defaults to 30",
+			yaml: `
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+			want: 30,
+		},
+		{
+			name: "defaults section without reconcile_interval_minutes defaults to 30",
+			yaml: `
+defaults:
+  debounce_ms: 250
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+			want: 30,
+		},
+		{
+			name: "explicit 0 disables periodic reconciliation",
+			yaml: `
+defaults:
+  reconcile_interval_minutes: 0
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+			want: 0,
+		},
+		{
+			name: "custom positive interval",
+			yaml: `
+defaults:
+  reconcile_interval_minutes: 15
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+			want: 15,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTempConfig(t, tc.yaml)
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.Defaults.ReconcileIntervalMinutes != tc.want {
+				t.Errorf("ReconcileIntervalMinutes = %d, want %d", cfg.Defaults.ReconcileIntervalMinutes, tc.want)
+			}
+		})
+	}
+}
+
+func TestBandwidthLimitInheritanceAndOverride(t *testing.T) {
+	path := writeTempConfig(t, `
+defaults:
+  bandwidth_limit_mbps: 12.5
+targets:
+  - name: inherited
+    local_path: /tmp/a
+    bucket: b1
+  - name: custom
+    local_path: /tmp/b
+    bucket: b2
+    bandwidth_limit_mbps: 50.0
+  - name: unlimited
+    local_path: /tmp/c
+    bucket: b3
+    bandwidth_limit_mbps: 0
+`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if cfg.Defaults.BandwidthLimitMbps != 12.5 {
+		t.Errorf("Defaults.BandwidthLimitMbps = %v, want 12.5", cfg.Defaults.BandwidthLimitMbps)
+	}
+	if cfg.Targets[0].BandwidthLimitMbps != 12.5 {
+		t.Errorf("inherited BandwidthLimitMbps = %v, want 12.5", cfg.Targets[0].BandwidthLimitMbps)
+	}
+	if cfg.Targets[1].BandwidthLimitMbps != 50.0 {
+		t.Errorf("custom BandwidthLimitMbps = %v, want 50.0", cfg.Targets[1].BandwidthLimitMbps)
+	}
+	if cfg.Targets[2].BandwidthLimitMbps != 0 {
+		t.Errorf("unlimited BandwidthLimitMbps = %v, want 0", cfg.Targets[2].BandwidthLimitMbps)
+	}
+}
+
+func TestLoadValidationErrorsForReconcileAndBandwidth(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "negative reconcile_interval_minutes",
+			yaml: `
+defaults:
+  reconcile_interval_minutes: -5
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+		},
+		{
+			name: "negative defaults bandwidth_limit_mbps",
+			yaml: `
+defaults:
+  bandwidth_limit_mbps: -1.5
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+`,
+		},
+		{
+			name: "negative target bandwidth_limit_mbps",
+			yaml: `
+targets:
+  - name: t1
+    local_path: /tmp/a
+    bucket: b1
+    bandwidth_limit_mbps: -10
+`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTempConfig(t, tc.yaml)
+			if _, err := Load(path); err == nil {
+				t.Errorf("Load() = nil, want validation error")
+			}
+		})
 	}
 }

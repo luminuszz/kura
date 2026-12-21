@@ -646,14 +646,16 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 			encErrCh <- err
 		}()
 
+		bwBytes := int64(rt.Config.BandwidthLimitMbps * 1000 * 1000 / 8)
 		putErr = rt.Store.PutObject(ctx, s3client.PutInput{
-			Key:             remoteKey,
-			Body:            pr,
-			Size:            -1,
-			StorageClass:    rt.Config.StorageClass,
-			Encrypted:       true,
-			PlaintextSHA256: sha,
-			OnProgress:      onProgress,
+			Key:                       remoteKey,
+			Body:                      pr,
+			Size:                      -1,
+			StorageClass:              rt.Config.StorageClass,
+			Encrypted:                 true,
+			PlaintextSHA256:           sha,
+			OnProgress:                onProgress,
+			BandwidthLimitBytesPerSec: bwBytes,
 		})
 		_ = pr.CloseWithError(putErr)
 		if encErr := <-encErrCh; putErr == nil && encErr != nil {
@@ -668,14 +670,16 @@ func (e *Engine) uploadFile(ctx context.Context, target string, rt *TargetRuntim
 			}
 			return e.recordUploadFailure(ctx, target, f.relPath, f.size, priorAttempts, openErr)
 		}
+		bwBytes := int64(rt.Config.BandwidthLimitMbps * 1000 * 1000 / 8)
 		putErr = rt.Store.PutObject(ctx, s3client.PutInput{
-			Key:             remoteKey,
-			Body:            src,
-			Size:            f.size,
-			StorageClass:    rt.Config.StorageClass,
-			Encrypted:       false,
-			PlaintextSHA256: sha,
-			OnProgress:      onProgress,
+			Key:                       remoteKey,
+			Body:                      src,
+			Size:                      f.size,
+			StorageClass:              rt.Config.StorageClass,
+			Encrypted:                 false,
+			PlaintextSHA256:           sha,
+			OnProgress:                onProgress,
+			BandwidthLimitBytesPerSec: bwBytes,
 		})
 		_ = src.Close()
 	}

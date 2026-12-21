@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	metaEncryptedKey      = "kura-encrypted"
-	metaPlaintextSHA256   = "kura-sha256"
-	defaultChunkSizeMB    = 32
-	bytesPerMegabyte      = 1024 * 1024
+	metaEncryptedKey     = "kura-encrypted"
+	metaPlaintextSHA256  = "kura-sha256"
+	defaultChunkSizeMB   = 32
+	bytesPerMegabyte     = 1024 * 1024
+	maxThrottledReadSize = 32 * 1024
 )
 
 // ObjectMeta holds metadata for a remote S3 object.
@@ -40,13 +41,14 @@ type ObjectMeta struct {
 
 // PutInput configures an object upload.
 type PutInput struct {
-	Key             string
-	Body            io.Reader
-	Size            int64 // -1 if unknown (e.g. encrypted stream)
-	StorageClass    string
-	Encrypted       bool
-	PlaintextSHA256 string
-	OnProgress      func(bytesTransferred int64)
+	Key                       string
+	Body                      io.Reader
+	Size                      int64 // -1 if unknown (e.g. encrypted stream)
+	StorageClass              string
+	Encrypted                 bool
+	PlaintextSHA256           string
+	OnProgress                func(bytesTransferred int64)
+	BandwidthLimitBytesPerSec int64 // 0 = unlimited
 }
 
 // ObjectStore defines the S3-compatible object storage operations used by Kura.
@@ -81,6 +83,67 @@ func (p *ProgressReader) Read(buf []byte) (int, error) {
 		p.total += int64(n)
 		if p.onProgress != nil {
 			p.onProgress(p.total)
+		}
+	}
+	return n, err
+}
+
+// RateLimitedReader wraps an io.Reader and paces reads to stay within bytesPerSec.
+type RateLimitedReader struct {
+	ctx         context.Context
+	r           io.Reader
+	bytesPerSec int64
+	start       time.Time
+	readBytes   int64
+}
+
+// NewRateLimitedReader returns an io.Reader limited to bytesPerSec, or r directly if bytesPerSec <= 0.
+func NewRateLimitedReader(ctx context.Context, r io.Reader, bytesPerSec int64) io.Reader {
+	if bytesPerSec <= 0 {
+		return r
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &RateLimitedReader{
+		ctx:         ctx,
+		r:           r,
+		bytesPerSec: bytesPerSec,
+	}
+}
+
+// Read implements io.Reader, capping chunk sizes and sleeping as needed to honor bytesPerSec.
+func (r *RateLimitedReader) Read(buf []byte) (int, error) {
+	select {
+	case <-r.ctx.Done():
+		return 0, r.ctx.Err()
+	default:
+	}
+
+	if r.start.IsZero() {
+		r.start = time.Now()
+	}
+
+	maxChunk := maxThrottledReadSize
+	if r.bytesPerSec < int64(maxChunk) {
+		maxChunk = int(r.bytesPerSec)
+	}
+	if len(buf) > maxChunk {
+		buf = buf[:maxChunk]
+	}
+
+	n, err := r.r.Read(buf)
+	if n > 0 {
+		r.readBytes += int64(n)
+		expected := time.Duration(float64(r.readBytes) / float64(r.bytesPerSec) * float64(time.Second))
+		if wait := expected - time.Since(r.start); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+			case <-r.ctx.Done():
+				timer.Stop()
+				return n, r.ctx.Err()
+			}
 		}
 	}
 	return n, err
@@ -152,7 +215,11 @@ func (s *S3Store) PutObject(ctx context.Context, in PutInput) error {
 		return fmt.Errorf("R2 only supports STANDARD or STANDARD_IA storage class, got %q", sc)
 	}
 
-	body := NewProgressReader(in.Body, in.OnProgress)
+	src := in.Body
+	if in.BandwidthLimitBytesPerSec > 0 {
+		src = NewRateLimitedReader(ctx, src, in.BandwidthLimitBytesPerSec)
+	}
+	body := NewProgressReader(src, in.OnProgress)
 
 	putIn := &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),

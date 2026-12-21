@@ -68,6 +68,94 @@ func TestProgressReader(t *testing.T) {
 	}
 }
 
+func TestRateLimitedReader_UnlimitedReturnsOriginal(t *testing.T) {
+	orig := bytes.NewReader([]byte("unlimited"))
+	if got := NewRateLimitedReader(context.Background(), orig, 0); got != orig {
+		t.Fatalf("bytesPerSec=0: expected original reader, got %T", got)
+	}
+	if got := NewRateLimitedReader(context.Background(), orig, -100); got != orig {
+		t.Fatalf("bytesPerSec=-100: expected original reader, got %T", got)
+	}
+}
+
+func TestRateLimitedReader_ThrottlesReads(t *testing.T) {
+	payload := bytes.Repeat([]byte("x"), 20*1024) // 20 KiB
+	limit := int64(100 * 1024)                    // 100 KiB/s -> ~200ms expected
+
+	r := NewRateLimitedReader(context.Background(), bytes.NewReader(payload), limit)
+
+	start := time.Now()
+	got, err := io.ReadAll(r)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("io.ReadAll failed: %v", err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("read %d bytes, want %d bytes with identical content", len(got), len(payload))
+	}
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("expected throttled read to take >= 100ms, took %v", elapsed)
+	}
+}
+
+func TestRateLimitedReader_RespectsContextCancel(t *testing.T) {
+	// Pre-cancelled context should fail immediately.
+	cancelledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+
+	rPre := NewRateLimitedReader(cancelledCtx, bytes.NewReader(bytes.Repeat([]byte("a"), 1024)), 100)
+	buf := make([]byte, 16)
+	if _, err := rPre.Read(buf); err != context.Canceled {
+		t.Fatalf("pre-cancelled Read err = %v, want %v", err, context.Canceled)
+	}
+
+	// Context cancelled during throttle sleep should abort promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	// 10 KiB at 1 KiB/s would take ~10s without cancellation.
+	payload := bytes.Repeat([]byte("b"), 10*1024)
+	r := NewRateLimitedReader(ctx, bytes.NewReader(payload), 1024)
+
+	start := time.Now()
+	_, err := io.ReadAll(r)
+	elapsed := time.Since(start)
+	if err != context.DeadlineExceeded {
+		t.Fatalf("cancelled ReadAll err = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("expected prompt cancellation, took %v", elapsed)
+	}
+}
+
+func TestS3Store_PutObject_BandwidthLimit(t *testing.T) {
+	var gotBody []byte
+	store, _ := newTestStore(t, func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("ETag", `"etag-throttled"`)
+		w.WriteHeader(http.StatusOK)
+	})
+
+	payload := bytes.Repeat([]byte("z"), 20*1024) // 20 KiB
+	start := time.Now()
+	err := store.PutObject(context.Background(), PutInput{
+		Key:                       "throttled.bin",
+		Body:                      bytes.NewReader(payload),
+		Size:                      int64(len(payload)),
+		BandwidthLimitBytesPerSec: 100 * 1024, // 100 KiB/s -> ~200ms
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("PutObject failed: %v", err)
+	}
+	if !bytes.Equal(gotBody, payload) {
+		t.Fatalf("uploaded body len = %d, want %d", len(gotBody), len(payload))
+	}
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("expected throttled PutObject to take >= 100ms, took %v", elapsed)
+	}
+}
+
 func TestMapStorageClass(t *testing.T) {
 	cases := []struct {
 		in   string

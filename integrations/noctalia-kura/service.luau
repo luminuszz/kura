@@ -30,11 +30,25 @@ local function urlEncode(str)
   end))
 end
 
+local hasBeenOnline = false
+local lastNotifiedOffline = false
+local lastNotifiedErrors = 0
+
+local function notifyError(title, body)
+  if type(noctalia.notifyError) == "function" then
+    noctalia.notifyError(title, body)
+  end
+end
+
 local function publish()
   noctalia.state.set("kura.status", snapshot)
 end
 
 local function markOffline()
+  if hasBeenOnline and not lastNotifiedOffline then
+    lastNotifiedOffline = true
+    notifyError("Kura Sync", "Daemon offline — verifique kura.service")
+  end
   snapshot.online = false
   snapshot.state = "offline"
   snapshot.paused = false
@@ -82,6 +96,8 @@ local function refreshAll()
       publish()
       return
     end
+    hasBeenOnline = true
+    lastNotifiedOffline = false
     snapshot.online = true
     snapshot.state = (type(data.state) == "string" and data.state ~= "") and data.state or "idle"
     snapshot.paused = if data.paused then true else false
@@ -90,6 +106,20 @@ local function refreshAll()
     snapshot.error_count = tonumber(data.error_count) or 0
     snapshot.total_files = tonumber(data.total_files) or 0
     snapshot.total_bytes = tonumber(data.total_bytes) or 0
+    local errCount = snapshot.error_count
+    local retryCount = snapshot.queued_retries
+    if errCount > 0 or retryCount > 0 then
+      local totalProblems = errCount + retryCount
+      if totalProblems > lastNotifiedErrors then
+        lastNotifiedErrors = totalProblems
+        notifyError(
+          "Kura Sync",
+          string.format("%d erro(s) / %d retry(s) pendente(s) no sync", errCount, retryCount)
+        )
+      end
+    else
+      lastNotifiedErrors = 0
+    end
     publish()
   end, function()
     markOffline()
