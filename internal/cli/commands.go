@@ -735,3 +735,69 @@ func newPruneCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list orphan remote objects without deleting them")
 	return cmd
 }
+
+func newGCCmd(opts *rootOptions) *cobra.Command {
+	var (
+		targetName string
+		olderThan  time.Duration
+		dryRun     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "gc",
+		Short: "List or abort incomplete multipart uploads in S3/R2",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load(opts.configPath)
+			if err != nil {
+				return err
+			}
+			tc, err := resolveTargetConfig(cfg, targetName)
+			if err != nil {
+				return err
+			}
+			store, err := s3client.NewS3Store(cmd.Context(), tc)
+			if err != nil {
+				return err
+			}
+			uploads, err := store.ListMultipartUploads(cmd.Context(), tc.Prefix)
+			if err != nil {
+				return err
+			}
+
+			out := cmd.OutOrStdout()
+			now := time.Now().UTC()
+			var matched, aborted, errCount int
+			for _, u := range uploads {
+				age := now.Sub(u.Initiated)
+				if olderThan > 0 && age < olderThan {
+					continue
+				}
+				matched++
+				if dryRun {
+					fmt.Fprintf(out, "  [would-abort] %s (upload=%s, age=%s)\n", u.Key, u.UploadID, age.Round(time.Second))
+					continue
+				}
+				if err := store.AbortMultipartUpload(cmd.Context(), u.Key, u.UploadID); err != nil {
+					errCount++
+					fmt.Fprintf(cmd.ErrOrStderr(), "  error aborting %s (%s): %v\n", u.Key, u.UploadID, err)
+					continue
+				}
+				aborted++
+				fmt.Fprintf(out, "  [aborted] %s (upload=%s, age=%s)\n", u.Key, u.UploadID, age.Round(time.Second))
+			}
+
+			fmt.Fprintf(out, "GC summary (target=%s, older-than=%s, dry-run=%v):\n", tc.Name, olderThan, dryRun)
+			fmt.Fprintf(out, "  Total incomplete: %d\n", len(uploads))
+			fmt.Fprintf(out, "  Eligible:         %d\n", matched)
+			fmt.Fprintf(out, "  Aborted:          %d\n", aborted)
+			fmt.Fprintf(out, "  Errors:           %d\n", errCount)
+			if errCount > 0 {
+				return fmt.Errorf("gc completed with %d error(s)", errCount)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&targetName, "target", "", "target name (defaults to sole target if only 1 configured)")
+	cmd.Flags().DurationVar(&olderThan, "older-than", 24*time.Hour, "only abort uploads older than this duration (0 = all)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list incomplete multipart uploads without aborting them")
+	return cmd
+}

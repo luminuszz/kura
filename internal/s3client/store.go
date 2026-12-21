@@ -22,12 +22,20 @@ import (
 )
 
 const (
-	metaEncryptedKey     = "kura-encrypted"
-	metaPlaintextSHA256  = "kura-sha256"
-	defaultChunkSizeMB   = 32
-	bytesPerMegabyte     = 1024 * 1024
-	maxThrottledReadSize = 32 * 1024
+	metaEncryptedKey            = "kura-encrypted"
+	metaPlaintextSHA256         = "kura-sha256"
+	defaultChunkSizeMB          = 32
+	defaultMultipartConcurrency = 2
+	bytesPerMegabyte            = 1024 * 1024
+	maxThrottledReadSize        = 32 * 1024
 )
+
+// MultipartUpload describes an in-progress S3/R2 multipart upload.
+type MultipartUpload struct {
+	Key       string
+	UploadID  string
+	Initiated time.Time
+}
 
 // ObjectMeta holds metadata for a remote S3 object.
 type ObjectMeta struct {
@@ -59,6 +67,8 @@ type ObjectStore interface {
 	HeadObject(ctx context.Context, key string) (*ObjectMeta, error) // nil, nil if NotFound
 	DeleteObject(ctx context.Context, key string) error
 	ListObjects(ctx context.Context, prefix string) ([]ObjectMeta, error)
+	ListMultipartUploads(ctx context.Context, prefix string) ([]MultipartUpload, error)
+	AbortMultipartUpload(ctx context.Context, key, uploadID string) error
 }
 
 // ProgressReader wraps an io.Reader and reports cumulative bytes read.
@@ -245,6 +255,8 @@ func (s *S3Store) PutObject(ctx context.Context, in PutInput) error {
 
 	uploader := manager.NewUploader(s.client, func(u *manager.Uploader) {
 		u.PartSize = partSize
+		u.Concurrency = defaultMultipartConcurrency
+		u.LeavePartsOnError = false
 	})
 	_, err := uploader.Upload(ctx, putIn)
 	return err
@@ -312,6 +324,43 @@ func (s *S3Store) ListObjects(ctx context.Context, prefix string) ([]ObjectMeta,
 		}
 	}
 	return results, nil
+}
+
+// ListMultipartUploads lists all in-progress multipart uploads under prefix.
+func (s *S3Store) ListMultipartUploads(ctx context.Context, prefix string) ([]MultipartUpload, error) {
+	input := &s3.ListMultipartUploadsInput{
+		Bucket: aws.String(s.bucket),
+	}
+	if prefix != "" {
+		input.Prefix = aws.String(prefix)
+	}
+
+	var results []MultipartUpload
+	paginator := s3.NewListMultipartUploadsPaginator(s.client, input)
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, up := range page.Uploads {
+			results = append(results, MultipartUpload{
+				Key:       aws.ToString(up.Key),
+				UploadID:  aws.ToString(up.UploadId),
+				Initiated: aws.ToTime(up.Initiated),
+			})
+		}
+	}
+	return results, nil
+}
+
+// AbortMultipartUpload aborts an incomplete multipart upload to free remote storage.
+func (s *S3Store) AbortMultipartUpload(ctx context.Context, key, uploadID string) error {
+	_, err := s.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+		Bucket:   aws.String(s.bucket),
+		Key:      aws.String(key),
+		UploadId: aws.String(uploadID),
+	})
+	return err
 }
 
 func metaFromHeaders(key string, contentLength *int64, etag *string, lastModified *time.Time, metadata map[string]string) ObjectMeta {

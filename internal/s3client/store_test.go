@@ -653,3 +653,52 @@ func TestS3Store_ListObjects(t *testing.T) {
 		t.Errorf("unexpected prefix: %s", objs[0].Key)
 	}
 }
+
+func TestS3Store_MultipartUploadsListAndAbort(t *testing.T) {
+	type uploadEntry struct {
+		Key       string `xml:"Key"`
+		UploadId  string `xml:"UploadId"`
+		Initiated string `xml:"Initiated"`
+	}
+	type listMPUResult struct {
+		XMLName     xml.Name      `xml:"ListMultipartUploadsResult"`
+		Bucket      string        `xml:"Bucket"`
+		IsTruncated bool          `xml:"IsTruncated"`
+		Upload      []uploadEntry `xml:"Upload"`
+	}
+
+	var abortedID string
+	store, _ := newTestStore(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/xml")
+			_ = xml.NewEncoder(w).Encode(listMPUResult{
+				Bucket:      "test-bucket",
+				IsTruncated: false,
+				Upload: []uploadEntry{
+					{Key: "docs/big.mp4", UploadId: "up-123", Initiated: "2026-12-01T00:00:00Z"},
+				},
+			})
+		case http.MethodDelete:
+			abortedID = r.URL.Query().Get("uploadId")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+	})
+
+	ups, err := store.ListMultipartUploads(context.Background(), "docs/")
+	if err != nil {
+		t.Fatalf("ListMultipartUploads: %v", err)
+	}
+	if len(ups) != 1 || ups[0].Key != "docs/big.mp4" || ups[0].UploadID != "up-123" {
+		t.Fatalf("unexpected uploads: %+v", ups)
+	}
+
+	if err := store.AbortMultipartUpload(context.Background(), "docs/big.mp4", "up-123"); err != nil {
+		t.Fatalf("AbortMultipartUpload: %v", err)
+	}
+	if abortedID != "up-123" {
+		t.Fatalf("expected aborted uploadId=up-123, got %q", abortedID)
+	}
+}

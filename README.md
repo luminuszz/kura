@@ -165,6 +165,7 @@ targets:
 | `kura ls [--target] [--prefix]` | List remote objects stored in R2/S3 |
 | `kura verify [--target]` | Audit `state.db` against remote bucket objects and local disk |
 | `kura prune [--target] [--dry-run]` | Inspect or delete remote orphan objects no longer present locally |
+| `kura gc [--target] [--older-than 24h] [--dry-run]` | List or abort incomplete multipart uploads in S3/R2 |
 | `kura daemon` | Run the background sync daemon in foreground |
 | `kura ui` | Open the interactive Bubble Tea TUI (`p` pause, `s` sync, `r` retry, `1-4`/`tab` views, `q` quit) |
 | `kura status [--json]` | Print live daemon status (or offline `state.db` summary) |

@@ -47,6 +47,14 @@ func newMockStore() *mockStore {
 
 func (m *mockStore) HeadBucket(ctx context.Context) error { return nil }
 
+func (m *mockStore) ListMultipartUploads(ctx context.Context, prefix string) ([]s3client.MultipartUpload, error) {
+	return nil, nil
+}
+
+func (m *mockStore) AbortMultipartUpload(ctx context.Context, key, uploadID string) error {
+	return nil
+}
+
 func (m *mockStore) PutObject(ctx context.Context, in s3client.PutInput) error {
 	if m.putHook != nil {
 		m.putHook(in)

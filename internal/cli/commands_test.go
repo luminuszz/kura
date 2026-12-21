@@ -280,6 +280,14 @@ func (b *blockingObjectStore) ListObjects(context.Context, string) ([]s3client.O
 	return nil, nil
 }
 
+func (b *blockingObjectStore) ListMultipartUploads(context.Context, string) ([]s3client.MultipartUpload, error) {
+	return nil, nil
+}
+
+func (b *blockingObjectStore) AbortMultipartUpload(context.Context, string, string) error {
+	return nil
+}
+
 func TestDaemonControllerShutdownWaitsAndRejectsTriggers(t *testing.T) {
 	tmp := t.TempDir()
 	localDir := filepath.Join(tmp, "docs")

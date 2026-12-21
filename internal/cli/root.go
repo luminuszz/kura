@@ -34,6 +34,7 @@ func NewRootCmd() *cobra.Command {
 		newLsCmd(opts),
 		newVerifyCmd(opts),
 		newPruneCmd(opts),
+		newGCCmd(opts),
 		newDaemonCmd(opts),
 		newUICmd(opts),
 		newStatusCmd(opts),
